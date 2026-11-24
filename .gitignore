@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+.setup/
+.venv/
+.local/
+dist/
+__pycache__/
+*.pyc

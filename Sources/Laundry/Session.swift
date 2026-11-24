@@ -1,0 +1,202 @@
+import AppKit
+import SwiftUI
+
+let labels = ["person": "姓名", "address": "住址", "phone": "电话", "email": "邮箱",
+              "identity": "证件", "account": "账号", "credential": "凭证"]
+let categoryOrder = ["person", "address", "phone", "email", "identity", "account", "credential"]
+let defaultTargets = ["com.google.Chrome", "com.openai.codex"]
+
+struct EngineEvent: Decodable {
+    var type: String
+    var message: String?
+    var counts: [String: Int]?
+    var samples: [String: [String]]?
+    var uncertain: [String]?
+    var files: [String]?
+}
+
+final class EngineJob {
+    let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    static let outputRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Laundry/Washes", isDirectory: true)
+
+    static func prune(before date: Date = Date().addingTimeInterval(-86400), keeping active: URL? = nil) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: outputRoot, includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey, .isSymbolicLinkKey], options: []) else { return }
+        for item in entries where (item.lastPathComponent.hasPrefix("wash-") || item.lastPathComponent.hasPrefix(".pending-")) && item.standardizedFileURL != active?.standardizedFileURL {
+            if let info = try? item.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey, .isSymbolicLinkKey]),
+               info.isDirectory == true, info.isSymbolicLink != true, let made = info.contentModificationDate, made < date {
+                try? fm.removeItem(at: item)
+            }
+        }
+    }
+
+    func start(paths: [URL], event: @escaping (EngineEvent) -> Void, ended: @escaping () -> Void) throws {
+        guard let root = Bundle.main.resourceURL, let exe = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
+        process.executableURL = root.appendingPathComponent("Runtime/bin/python3.13")
+        process.arguments = ["-s", "-B", "-u", root.appendingPathComponent("Engine/worker.py").path]
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
+                               "TMPDIR": NSTemporaryDirectory(), "PYTHONNOUSERSITE": "1",
+                               "LAUNDRY_MODEL": root.appendingPathComponent("Model").path, "LAUNDRY_PDF_TOOL": exe.path,
+                               "LAUNDRY_OUTPUT": Self.outputRoot.path]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        try send(["paths": paths.map(\.path)])
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            var pending = Data()
+            while true {
+                let bytes = output.fileHandleForReading.availableData
+                if bytes.isEmpty { break }
+                pending.append(bytes)
+                while let end = pending.firstIndex(of: 10) {
+                    let line = pending[..<end]
+                    if let update = try? JSONDecoder().decode(EngineEvent.self, from: line) {
+                        DispatchQueue.main.async { event(update) }
+                    }
+                    pending.removeSubrange(...end)
+                }
+            }
+            DispatchQueue.main.async { ended() }
+        }
+    }
+
+    func send(_ value: [String: Any]) throws {
+        var bytes = try JSONSerialization.data(withJSONObject: value)
+        bytes.append(10)
+        try input.fileHandleForWriting.write(contentsOf: bytes)
+    }
+
+    func stop() {
+        try? input.fileHandleForWriting.close()
+        if process.isRunning { process.terminate() }
+    }
+}
+
+enum Phase { case idle, scanning, review, washing, ready, failed }
+
+final class Session: ObservableObject {
+    @Published var isDropTarget = false
+    @Published var phase = Phase.idle
+    @Published var message = ""
+    @Published var counts = [String: Int]()
+    @Published var samples = [String: [String]]()
+    @Published var uncertain = [String]()
+    @Published var selected = Set<String>()
+    @Published var files = [URL]()
+    @Published var inputNames = [String]()
+    @Published var remember = false
+    @Published var detail = false
+    @Published var targets = UserDefaults.standard.stringArray(forKey: "targets") ?? defaultTargets {
+        didSet { UserDefaults.standard.set(targets, forKey: "targets") }
+    }
+    @Published var automatic = Set(UserDefaults.standard.stringArray(forKey: "automatic") ?? []) {
+        didSet { UserDefaults.standard.set(Array(automatic), forKey: "automatic") }
+    }
+    @Published var method = UserDefaults.standard.string(forKey: "method") ?? "replace" {
+        didSet { UserDefaults.standard.set(method, forKey: "method") }
+    }
+    var onResize: (() -> Void)?
+    var showPanel: (() -> Void)?
+    var closePanel: (() -> Void)?
+    var onInternalDrag: ((Bool) -> Void)?
+    var onDelivered: (() -> Void)?
+    private var job: EngineJob?
+    private var generation = UUID()
+    private var deadline: Timer?
+    var isPDF: Bool { inputNames.contains { $0.lowercased().hasSuffix(".pdf") } }
+
+    func reset() {
+        generation = UUID()
+        deadline?.invalidate()
+        job?.stop()
+        job = nil
+        isDropTarget = false
+        phase = .idle
+        files = []
+        counts = [:]
+        samples = [:]
+        uncertain = []
+        inputNames = []
+        remember = false
+        detail = false
+    }
+
+    func scan(_ urls: [URL]) {
+        reset()
+        phase = .scanning
+        inputNames = urls.map(\.lastPathComponent)
+        message = "正在读取文件…"
+        showPanel?()
+        let current = generation
+        let worker = EngineJob()
+        job = worker
+        do {
+            try worker.start(paths: urls, event: { [weak self] update in
+                guard let self, self.generation == current else { return }
+                self.receive(update)
+            }, ended: { [weak self] in
+                guard let self, self.generation == current else { return }
+                self.deadline?.invalidate()
+                if [.scanning, .washing, .review].contains(self.phase) {
+                    self.fail("本地引擎提前退出，请重试。")
+                }
+                self.job = nil
+            })
+            scheduleDeadline()
+        } catch { fail("本地引擎无法启动。请使用完整的 Laundry.app。") }
+    }
+
+    private func scheduleDeadline() {
+        deadline?.invalidate()
+        deadline = Timer.scheduledTimer(withTimeInterval: 600, repeats: false) { [weak self] _ in
+            self?.fail("本次处理超时。请缩小文件后重试。")
+        }
+    }
+
+    private func receive(_ update: EngineEvent) {
+        switch update.type {
+        case "progress":
+            message = update.message ?? message
+            scheduleDeadline()
+        case "review":
+            deadline?.invalidate()
+            counts = update.counts ?? [:]
+            samples = update.samples ?? [:]
+            uncertain = update.uncertain ?? []
+            selected = Set(counts.keys)
+            phase = .review
+            onResize?()
+            if uncertain.isEmpty && selected.isSubset(of: automatic) { wash() }
+        case "ready":
+            deadline?.invalidate()
+            files = (update.files ?? []).map { URL(fileURLWithPath: $0) }
+            guard !files.isEmpty else { fail("未能生成副本。"); return }
+            if remember { automatic.formUnion(selected) }
+            phase = .ready
+            onResize?()
+        case "error": fail(update.message ?? "检查未完成。")
+        default: fail("引擎返回未知状态。")
+        }
+    }
+
+    func wash() {
+        guard phase == .review else { return }
+        phase = .washing
+        onResize?()
+        scheduleDeadline()
+        do { try job?.send(["selected": Array(selected), "method": method]) }
+        catch { fail("清洗请求未完成，请重试。") }
+    }
+
+    func fail(_ reason: String) {
+        deadline?.invalidate()
+        job?.stop()
+        phase = .failed
+        message = reason
+        onResize?()
+    }
+}

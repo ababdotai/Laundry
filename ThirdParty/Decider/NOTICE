@@ -1,0 +1,22 @@
+pplx-decider-v1.3
+
+Derived from Qwen/Qwen3.8-27B, revision
+1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0, under Apache License 2.0.
+
+---
+
+pplx-decider-v1.3-4bit (MLX)
+
+Converted from perplexity-ai/pplx-decider-v1.3, revision
+9c2ebb27470d3dec2ad7ab727727e40d142c7213, under Apache License 2.0.
+
+Modifications: weights converted to MLX format and renamed to the
+mlx_vlm.models.qwen3_5 layout. The linear layers and the token embedding of the
+language backbone are quantized to 4 bits (affine, group size 64). The vision
+tower, the decision readout, the convolutions and the recurrent gate parameters
+remain in bf16; the RMSNorm weights are stored in fp32 as (1 + w). The decision
+readout (readout.safetensors, [255, 5120]) is stored as language_model.lm_head.
+The Locate adapter (locate-span/) is copied unchanged. decider_mlx.py
+reimplements the reference inference package (source/src/pplx_decider) in MLX
+and includes functions adapted from it; server.py is new. No affiliation with
+or endorsement by Perplexity or Qwen is implied.
