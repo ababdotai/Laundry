@@ -13,7 +13,8 @@ struct PreferencesView: View {
     let quit: () -> Void
 
     @State private var showsTargets = false
-    @FocusState private var modelHeaderFocused: Bool
+    private enum Header: String { case model = "model-guide", targets = "target-apps" }
+    @FocusState private var focusedHeader: Header?
     @Environment(\.accessibilityReduceTransparency) private var solid
     private var tr: (String, String) -> String { session.tr }
 
@@ -48,7 +49,7 @@ struct PreferencesView: View {
                             Text(tr("删除原文", "Remove text")).tag("remove")
                         }.labelsHidden().pickerStyle(.segmented)
                         Divider()
-                        Text(tr("自动清洗的类别", "Categories to redact automatically")).font(.callout.weight(.medium))
+                        automaticCategoryHeader
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: session.chinese ? 67 : 91))], spacing: 5) {
                             ForEach(categoryOrder, id: \.self) { key in
                                 let selected = session.automatic.contains(key)
@@ -71,28 +72,7 @@ struct PreferencesView: View {
                                 "Auto-redact when all matches fall within your selection. Unresolved findings always prompt for review."))
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    card(tr("触发应用", "Target applications"), symbol: "macwindow.on.rectangle") {
-                        DisclosureGroup(isExpanded: $showsTargets) {
-                            ForEach(session.targets, id: \.self) { id in
-                                HStack(spacing: 6) {
-                                    let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
-                                    if let url {
-                                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 16, height: 16)
-                                    }
-                                    Text(url?.deletingPathExtension().lastPathComponent ?? id).lineLimit(1)
-                                    Spacer()
-                                    Button { session.targets.removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
-                                        .buttonStyle(.borderless).accessibilityLabel(tr("移除 ", "Remove ") + id)
-                                }.padding(.vertical, 2)
-                            }
-                            Button(action: addTarget) { Label(tr("添加应用…", "Add application…"), systemImage: "plus") }
-                                .accessibilityIdentifier("add-target")
-                        } label: {
-                            Text(tr("拖向这些应用时显示浮窗（\(session.targets.count)）",
-                                    "Show the drop window over these apps (\(session.targets.count))"))
-                                .font(.callout)
-                        }
-                    }
+                    targetsCard
                     card(tr("界面语言", "Language"), symbol: "globe") {
                         Picker(tr("界面语言", "Language"), selection: $session.language) {
                             Text(tr("跟随系统", "System default")).tag(AppLanguage.system)
@@ -119,45 +99,102 @@ struct PreferencesView: View {
         .environment(\.locale, session.locale)
     }
 
+    private var automaticCategoryHeader: some View {
+        let allSelected = session.automatic.isSuperset(of: categoryOrder)
+        return HStack {
+            Text(tr("自动清洗的类别", "Categories to redact automatically"))
+                .font(.callout.weight(.medium))
+            Spacer()
+            Button(allSelected ? tr("取消全选", "Deselect all") : tr("全选", "Select all")) {
+                if allSelected { session.automatic.subtract(categoryOrder) }
+                else { session.automatic.formUnion(categoryOrder) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityIdentifier("auto-select-all")
+        }
+    }
+
     private var modelCard: some View {
-        let title = tr("本机 AI 模型", "On-device AI model")
-        let status = modelInstalled ? tr("已内置", "Included") : tr("文件不完整", "Files missing")
-        return VStack(alignment: .leading, spacing: 8) {
-            Button { showsModel.toggle() } label: {
-                HStack(spacing: 8) {
-                    Label(title, systemImage: "cpu").font(.headline)
+        disclosureCard(.model, title: tr("本机 AI 模型", "On-device AI model"), symbol: "cpu",
+                       status: modelInstalled ? tr("已内置", "Included") : tr("文件不完整", "Files missing"),
+                       statusSymbol: modelInstalled ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                       statusColor: modelInstalled ? .secondary : .orange, expanded: $showsModel) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(BundledModel.name).font(.callout.weight(.medium))
+                Text(modelInstalled
+                     ? tr("模型随应用安装，文件只在本机处理，无需下载模型或填写 API 密钥。点击下方「试洗示例文件」体验第一次清洗。",
+                          "The model is included. Files stay on this Mac. No download or API key is needed. Choose “Try a sample file” below for your first wash.")
+                     : tr("请重新安装完整的文件洗衣机应用，再打开这里检查模型状态。",
+                          "Reinstall the complete Laundry app, then reopen this panel to check the model."))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var targetsCard: some View {
+        let count = session.targets.count
+        return disclosureCard(.targets, title: tr("触发应用", "Target applications"), symbol: "macwindow.on.rectangle",
+                              status: tr("\(count) 个应用", count == 1 ? "1 app" : "\(count) apps"), expanded: $showsTargets) {
+            Text(tr("拖动文件到这些应用的窗口上时，显示清洗浮窗。",
+                    "Show the drop window when you drag files over these apps."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(session.targets, id: \.self) { id in
+                HStack(spacing: 6) {
+                    let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+                    if let url {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 16, height: 16)
+                    }
+                    Text(url?.deletingPathExtension().lastPathComponent ?? id).lineLimit(1)
                     Spacer()
-                    Label(status, systemImage: modelInstalled ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .font(.caption.weight(.medium)).foregroundStyle(modelInstalled ? Color.secondary : .orange)
-                    Image(systemName: showsModel ? "chevron.down" : "chevron.right")
-                        .symbolVariant(modelHeaderFocused ? .circle.fill : .none)
-                        .foregroundStyle(modelHeaderFocused ? Color.accentColor : .secondary)
+                    Button { session.targets.removeAll { $0 == id } } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless).accessibilityLabel(tr("移除 ", "Remove ") + id)
+                }.padding(.vertical, 2)
+            }
+            Button(action: addTarget) { Label(tr("添加应用…", "Add application…"), systemImage: "plus") }
+                .accessibilityIdentifier("add-target")
+        }
+    }
+
+    private func disclosureCard<Content: View>(_ header: Header, title: String, symbol: String, status: String,
+                                                statusSymbol: String? = nil, statusColor: Color = .secondary,
+                                                expanded: Binding<Bool>, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { expanded.wrappedValue.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol).frame(width: 18)
+                    Text(title)
+                    Spacer()
+                    HStack(spacing: 4) {
+                        if let statusSymbol { Image(systemName: statusSymbol) }
+                        Text(status)
+                    }
+                    .font(.caption.weight(.medium)).foregroundStyle(statusColor)
+                    Image(systemName: expanded.wrappedValue ? "chevron.down.circle.fill" : "chevron.right.circle.fill")
+                        .foregroundStyle(Color.accentColor)
                         .frame(width: 16, height: 16)
+                        .background {
+                            if focusedHeader == header {
+                                Circle().stroke(Color.accentColor.opacity(0.5), lineWidth: 1)
+                            }
+                        }
                 }
+                .font(.headline)
                 .frame(minHeight: 22)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .focused($modelHeaderFocused)
+            .focused($focusedHeader, equals: header)
             .focusEffectDisabled()
-            .onKeyPress(.leftArrow) { showsModel = false; return .handled }
-            .onKeyPress(.rightArrow) { showsModel = true; return .handled }
+            .onKeyPress(.leftArrow) { expanded.wrappedValue = false; return .handled }
+            .onKeyPress(.rightArrow) { expanded.wrappedValue = true; return .handled }
             .accessibilityLabel("\(title) · \(status)")
-            .accessibilityValue(showsModel ? tr("已展开", "Expanded") : tr("已收起", "Collapsed"))
-            .accessibilityIdentifier("model-guide")
+            .accessibilityValue(expanded.wrappedValue ? tr("已展开", "Expanded") : tr("已收起", "Collapsed"))
+            .accessibilityIdentifier(header.rawValue)
 
-            if showsModel {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(BundledModel.name).font(.callout.weight(.medium))
-                    Text(modelInstalled
-                         ? tr("模型随应用安装，文件只在本机处理，无需下载模型或填写 API 密钥。点击下方「试洗示例文件」体验第一次清洗。",
-                              "The model is included. Files stay on this Mac. No download or API key is needed. Choose “Try a sample file” below for your first wash.")
-                         : tr("请重新安装完整的文件洗衣机应用，再打开这里检查模型状态。",
-                              "Reinstall the complete Laundry app, then reopen this panel to check the model."))
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
+            if expanded.wrappedValue { content() }
         }
         .modifier(SettingsCardSurface(solid: solid))
     }

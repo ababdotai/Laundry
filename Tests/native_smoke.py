@@ -77,6 +77,14 @@ def main():
         # Clicking the middle of the row should work just like pressing its chevron.
         probe("click", *probe("point", app, "model-guide").split())
         wait(lambda: visible("已收起", "Collapsed") and "Decider Flash v1.3" not in probe("ax", app))
+        probe("press", app, "target-apps")
+        wait(lambda: "add-target" in probe("ax", app))
+        probe("press", app, "model-guide")
+        wait(lambda: "Decider Flash v1.3" in probe("ax", app))
+        assert "add-target" in probe("ax", app)
+        probe("press", app, "target-apps")
+        wait(lambda: "add-target" not in probe("ax", app))
+        assert "Decider Flash v1.3" in probe("ax", app)
         assert not subprocess.run(["pgrep", "-P", str(app)], capture_output=True).stdout
         probe("status", app)
         wait(lambda: "AXPopover" not in probe("ax", app))
