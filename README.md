@@ -1,55 +1,76 @@
-# Laundry
+<p align="center">
+  <img src="screenshots/wash-cycle.gif" width="88" alt="Laundry’s drum fills, spins and drains during a wash" />
+</p>
 
-Give your files a wash before sharing.
+<h1 align="center">Laundry</h1>
 
-Laundry 是 Apple Silicon Mac 上的菜单栏工具。把文件拖向 Chrome 或 Codex，指针在目标窗口上停留片刻就会出现清洗浮窗。放进浮窗才会读取内容。直接放进目标应用会沿用该应用的上传流程。
+<p align="center">
+  <strong>Wash your privacy before send to AI (and anyone).</strong><br/>
+  A macOS menu bar app that finds private details in your files and makes a redacted copy to share.
+</p>
 
-## 在这台 Mac 上试用
+<p align="center">
+  <a href="#build-from-source"><strong>Build Laundry</strong></a> ·
+  <a href="Examples/试洗样例.txt">Sample file</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-1. 双击 `dist/Laundry.app`。菜单栏的洗衣机图标提供 **试洗示例文件**、打开浮窗和设置。模型和 Python 已经装在应用包中。
-2. 从 **试洗示例文件** 开始，或从 Finder 把单个或多个文件拖到 Chrome 或 Codex 窗口上，等浮窗出现，再把文件放进去。
-3. 在结果中展开 **查看命中片段** 可核对识别到的原文。勾选要处理的类别，再点下方的清洗按钮。按钮会显示已选类别数。设置里可以选择替换为一致性占位符或删除。勾选 **下次自动清洗所选类别** 后，本批清洗成功才会记住偏好。以后遇到新类别或无法定位的风险，仍会停下来供你检查。
-4. 把 **拖出副本** 拖进目标应用，或点 **在 Finder 中查看** 先检查副本。副本使用通用文件名，原件始终只读。
+## 🫧 Give the file a wash before it leaves your Mac
 
-## 支持范围
+You want an AI assistant to edit a design handoff. It needs the instructions about the blue cover. Does it need the designer’s phone number or email address? Laundry lets you take those out while you’re dragging the file to its destination.
 
-| 输入 | 副本 |
+| Original | Copy with phone numbers and emails selected |
 | --- | --- |
-| TXT、MD、Markdown | 保留文本和换行，接受 UTF-8 及带 BOM 的 UTF-16。 |
-| CSV | 按单元格识别，重建引号、内嵌换行和空字段。支持逗号、分号和制表符。 |
-| JSON | 检查解码后的键、字符串和数字。被替换的数字会变成字符串，其余数值保留原始精度。重名键会中止处理。 |
-| 文字 PDF | 从各页提取文字再排成新的 PDF。图片、签名、表单、附件、批注与原排版会舍弃。含全页扫描图、加密或无法读出文字的页面会提示失败。 |
+| Email: design@example.test | Email: `[EMAIL_1]` |
+| Phone: (415) 555-0163 | Phone: `[PHONE_2]` |
+| Please keep the blue cover. | Please keep the blue cover. |
 
-每批最多 16 个文件，单文件最多 12 MiB、16 万字符，整批最多 25 万字符。单份 PDF 最多 200 页。大文件可以分批检查。第一版按应用识别目标，Chrome 的普通页面也会触发浮窗。菜单栏设置可以增删目标应用。
+## 🧺 Your first wash
 
-## 本地处理
+1. **Drop it in.** Drag one or more files from Finder toward Chrome or the Codex desktop app. Pause over the window and drop the files into Laundry when its panel appears. Dropping directly onto the destination follows its usual upload flow.
+2. **Choose what to wash.** Review the matched text, then select categories to redact. Use consistent placeholders or remove the text. **Show details** opens the per-file record of model findings, rule matches and output checks.
+3. **Share the copy.** Drag it into the destination or choose **Show in Finder** to inspect it. `Design handoff.txt` becomes `Design handoff-（脱敏版）.txt`. The original stays on your Mac untouched.
 
-同一份 Decider Flash v1.3 MLX 4-bit 权重先运行 Noul，再按类别运行 Locate。长文本使用重叠窗口。邮箱、号码、凭证等另有确定性规则，银行卡和中国居民身份证含校验位检查。模型返回的范围必须能在输入里逐字验证。已定位的相同值可在本批其他文件中复用。粗筛提示风险却不能定位时会要求人工核对。
+<p align="center">
+  <img src="screenshots/review-en.png" width="364" alt="Laundry found one phone number and one email in Design handoff.txt. Both categories are selected for redaction." />
+</p>
 
-模型在用户放入文件后加载，完成本批识别后释放。等候勾选时，工作进程在内存中保留已读取的文本。交付或取消后进程退出。应用通过本地管道传递结果。运行时无需账号、服务端或模型下载。
+## 🔐 What stays on your Mac
 
-所有副本在私有临时目录完成重建、重读及已选值残留检查，整批成功才交付。文件位于 `~/Library/Caches/Laundry/Washes/`，目录权限为 0700，副本为 0600。交付后保留约 24 小时，供目标应用延迟读取。应用在启动时和运行期间定期清理过期批次。若要长期保留，请另存副本。
+Laundry reads files when you drop them into its panel. The bundled **Perplexity Decider Flash v1.3**, quantized to 4-bit for MLX, screens text and locates matches. Local rules also recognize patterns such as email addresses, phone numbers and credentials. The app loads the model on demand and works offline without an account or API key.
 
-“未检出”表示本次规则与模型没有发现匹配。需要高保真的 PDF、语义隐含的隐私、识别错误和用户主动保留的内容，都需要用户在分享前自行核对。
+It checks names, addresses, phone numbers, emails, IDs, accounts and credentials. You can remember categories for future washes. New categories and risks the model could not locate prompt a review. Before delivery, Laundry reopens each copy and checks for any selected values still present. A scan can miss private details, so give the copy a final read before sharing.
 
-## 验证
+Copies live in a private cache at `~/Library/Caches/Laundry/Washes/`. Laundry cleans up expired batches after about 24 hours while running or on a subsequent launch. Save a copy elsewhere if you need to keep it.
 
-本机为 Apple M5 Pro、64 GB、macOS 27.2。打包的 MLX wheel 要求 macOS 26 或更新，其他机型与系统版本有待实测。
+## 📄 Files you can wash
 
-- 9 项 Swift 测试和 20 项 Python 测试全部通过，覆盖窗口遮挡、多文件原生粘贴板、Unicode、CSV 引号、JSON 转义与数字、PDF 重建、文件读取失败、缺失模型、内容重叠、整批回滚和原件完整性。其中一项用固定随机种子分别验证 100 组 CSV 与 JSON 往返。
-- `Tests/model_acceptance.py` 从打包应用启动真实模型，在临时 HOME 下清洗八份合成文件，跨五种格式检查敏感内容、应保留内容和原件哈希。该流程在系统禁止网络访问时通过。
-- `Tests/check_privacy_cases.py` 的 30 份中英文合成回归文本中，27 个标注片段全部达到逐字符覆盖，6 份无敏感信息的对照文本未产生定位命中。3 份触发了需要人工复核的类别。开发时使用过这组样例调整提取提示词，这些数字仅描述该回归集。
-- 实际桌面测试覆盖 Chrome 上的悬停、取消、用户投放、勾选清洗、拖出，以及由离线网页通过 File API 读取副本。另在本机 Codex 窗口验证了悬停显示、取消隐藏和此期间模型未启动。已通过菜单栏验证记住类别后再次试洗会自动处理。给在线 AI 会话提交附件未纳入这些测试。
-- 实测 16 个文件混合 UTF-8、UTF-16 和跨分块长文本，16 个副本均通过内容校验。双文件通过原生多文件粘贴板往返测试，独立的 headless Chrome 通过 File API 逐字读回两个真实脱敏副本。在 macOS 27.2 上也已通过双文件真实鼠标拖放验证，包含展开片段、勾选类别和 Chrome 读取两份清洗副本。
+| Format | What to expect |
+| --- | --- |
+| TXT, Markdown | Keeps text and line breaks. Reads UTF-8 and UTF-16 with a byte-order mark. |
+| CSV | Inspects each cell and rebuilds the table, including quoted fields and embedded newlines. |
+| JSON | Checks keys, strings and numbers. Redacting a number turns that value into a string. |
+| Text-based PDF | Builds a new PDF from extracted text. Layout, images, signatures, forms and annotations are discarded. Scanned-only pages and encrypted files are unsupported. |
 
-## 从源码构建
+Drop up to **16 files** at once. Each may contain up to **12 MiB** and **160,000 characters**, with **250,000 characters per batch** and **200 pages per PDF**. You can change the target apps in settings. A target applies to the whole app, including ordinary Chrome tabs.
 
-需要 Xcode 命令行工具和 uv。首次构建会下载并校验约 9.6 GB 的固定版本模型数据，再转换为 MLX 格式。建议保留约 20 GB 构建空间。构建完成后可单独移动整个应用包。当前包使用本机 ad hoc 签名。
+## Build from source
+
+The app targets **Apple silicon Macs running macOS 26 or later**. To build it, install the command-line developer tools with the macOS 27 SDK and `uv`. The following commands were tested on macOS 27.2.
 
 ```sh
+git clone https://github.com/ababdotai/Laundry.git
+cd Laundry
 ./Scripts/build-app.sh
 open dist/Laundry.app
 ```
+
+Allow about **20 GB of free space** for the first build. It downloads roughly **9.6 GB** of pinned model data, verifies the source files and converts the weights to MLX. The resulting locally signed app includes the model and Python runtime.
+
+On first launch, **On-device AI model** shows **Included**. Click **Try a sample file** to run a real wash with fictional data. You can reopen settings from the menu bar icon. The interface follows the system language and can be switched to English or Simplified Chinese.
+
+<details>
+<summary>Run the checks</summary>
 
 ```sh
 swift test
@@ -58,6 +79,10 @@ swift test
 .venv/bin/python Tests/check_privacy_cases.py
 ```
 
-`Tests/native_smoke.py` 用独立 Chrome 配置和两个虚构文件运行桌面拖放验证。它需要已解锁的桌面、默认手动清洗设置及测试进程的鼠标自动化权限，会暂时移动指针。Laundry 本身使用 AppKit 拖放和窗口位置接口。
+The offline acceptance test exercises the packaged model on eight synthetic files across all five formats. It checks that expected private values disappear, designated text survives and original file hashes stay the same. The separate 30-case bilingual regression set was used during development.
 
-菜单栏拖拽实现改编自 Ledge，模型转换与推理源自 MLX Community，权重源自 Perplexity。固定修订和许可证见 [第三方说明](ThirdParty/README.md)。
+The optional desktop test uses a separate Chrome profile and moves the pointer. It requires an unlocked Mac, idle pointer, default manual review settings, and accessibility/input permissions for the test process. See [the desktop test](Tests/native_smoke.py).
+
+</details>
+
+[Third-party sources and licenses](ThirdParty/README.md) · [Issues and feedback](https://github.com/ababdotai/Laundry/issues)
