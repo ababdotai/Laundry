@@ -13,14 +13,18 @@ final class WashPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-final class LaundryApp: NSObject, NSApplicationDelegate {
+final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let state = Session()
     let monitor = DragMonitor()
     var status: NSStatusItem!
     var panel: WashPanel!
     var host: NSHostingView<PanelView>!
-    var preferences: NSWindow?
+    let preferences = NSPopover()
+    private let modelGuideKey = "hasSeenBundledModelGuide"
+    private var needsModelGuide: Bool { !UserDefaults.standard.bool(forKey: modelGuideKey) }
+    private var popoverMonitors: [Any] = []
     var manual = false
+    private var compactOffset: CGPoint?
     var hoverSince: TimeInterval?
     var awaySince: TimeInterval?
     var pruneTimer: Timer?
@@ -29,19 +33,18 @@ final class LaundryApp: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         signal(SIGPIPE, SIG_IGN)
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "washer", accessibilityDescription: "Laundry")
-        status.button?.toolTip = "Laundry · 本地文件清洗"
-        let menu = NSMenu()
-        for (name, icon, key, action) in [("打开清洗浮窗", "washer", "", #selector(openPanel)),
-                                             ("试洗示例文件", "doc.text", "", #selector(demo)),
-                                             ("设置…", "gearshape", ",", #selector(settings)),
-                                             ("退出 Laundry", "power", "q", #selector(quit))] {
-            if action == #selector(settings) { menu.addItem(.separator()) }
-            let entry = menu.addItem(withTitle: name, action: action, keyEquivalent: key)
-            entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
-            entry.target = self
-        }
-        status.menu = menu
+        status.button?.target = self
+        status.button?.action = #selector(settings)
+        status.button?.image = StatusIcon.image
+        status.button?.imageScaling = .scaleNone
+        status.button?.setAccessibilityIdentifier("laundry-status")
+        preferences.delegate = self
+        preferences.behavior = .applicationDefined
+        preferences.animates = false
+        updateLanguage()
+        state.languageChanged = { [weak self] in self?.updateLanguage() }
+        NotificationCenter.default.addObserver(self, selector: #selector(systemLocaleChanged),
+            name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         state.showPanel = { [weak self] in self?.show(nearPointer: false) }
         state.closePanel = { [weak self] in self?.dismiss() }
         state.onResize = { [weak self] in DispatchQueue.main.async { self?.resize() } }
@@ -65,13 +68,36 @@ final class LaundryApp: NSObject, NSApplicationDelegate {
             // A currently displayed result may still be picked up by a destination.
             EngineJob.prune(keeping: self?.state.files.first?.deletingLastPathComponent())
         }
+        if needsModelGuide {
+            DispatchQueue.main.async { [weak self] in self?.showSettings() }
+        }
+    }
+
+    @objc func systemLocaleChanged() {
+        if state.language == .system { state.refreshLanguage() }
+    }
+
+    func updateLanguage() {
+        let name = state.appName
+        status.button?.setAccessibilityLabel(name)
+        status.button?.toolTip = name + state.tr(" · 用本机 AI 查找文件中的隐私信息", " · Find private details with on-device AI")
+        panel?.title = name
+        let commands = NSMenu(title: name)
+        commands.addItem(withTitle: state.tr("设置…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",").target = self
+        commands.addItem(.separator())
+        commands.addItem(withTitle: state.tr("退出", "Quit ") + name, action: #selector(quit), keyEquivalent: "q").target = self
+        let menu = NSMenu()
+        menu.addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = commands
+        NSApp.mainMenu = menu
+        preferences.contentViewController?.view.window?.title = state.settingsTitle
     }
 
     func preparePanel() {
         guard panel == nil else { return }
         panel = WashPanel(contentRect: NSRect(x: 0, y: 0, width: PanelView.width, height: 120),
                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.title = "Laundry"
+        panel.title = state.appName
+        panel.isMovable = true
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -127,11 +153,29 @@ final class LaundryApp: NSObject, NSApplicationDelegate {
         guard panel?.isVisible == true else { return }
         host.layoutSubtreeIfNeeded()
         panel.acceptsKeyboard = manual || state.phase != .idle
-        let height = ceil(host.fittingSize.height)
         let before = panel.frame
         let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? before
-        panel.setFrame(fit(NSRect(x: before.minX, y: before.maxY-height, width: PanelView.width, height: height), in: visible), display: true)
+        let size = panelSize(in: visible)
+        let offset = state.expanded ? .zero : compactOffset ?? CGPoint.zero
+        let origin = CGPoint(x: before.minX + offset.x, y: before.maxY + offset.y - size.height)
+        let frame = fit(NSRect(origin: origin, size: size), in: visible)
+        if state.expanded && compactOffset == nil {
+            // Undo only the shift needed to fit the larger panel on this display.
+            compactOffset = CGPoint(x: before.minX - frame.minX, y: before.maxY - frame.maxY)
+        } else if !state.expanded {
+            compactOffset = nil
+        }
+        panel.setFrame(frame, display: true)
         panel.invalidateShadow()
+    }
+
+    func panelSize(in visible: NSRect) -> CGSize {
+        if state.expanded {
+            let size = CGSize(width: min(744, visible.width), height: min(510, visible.height))
+            if state.detailSize != size { state.detailSize = size }
+            return size
+        }
+        return CGSize(width: PanelView.width, height: ceil(host.fittingSize.height))
     }
 
     func show(nearPointer: Bool) {
@@ -139,7 +183,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate {
         let p = NSEvent.mouseLocation
         let visible = (NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main)?.visibleFrame ?? .zero
         if !panel.isVisible {
-            let sz = CGSize(width: PanelView.width, height: ceil(host.fittingSize.height))
+            let sz = panelSize(in: visible)
             let x = nearPointer ? (p.x + 22 + sz.width <= visible.maxX ? p.x + 22 : p.x - sz.width - 22)
                                 : visible.maxX - sz.width - 24
             let y = nearPointer ? p.y - sz.height / 2 : visible.maxY - sz.height - 16
@@ -152,8 +196,9 @@ final class LaundryApp: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in self?.resize() }
     }
 
-    @objc func openPanel() { manual = true; show(nearPointer: false); panel.makeKey() }
+    @objc func openPanel() { preferences.performClose(nil); manual = true; show(nearPointer: false); panel.makeKey() }
     @objc func demo() {
+        preferences.performClose(nil)
         if state.phase == .idle || state.phase == .failed || state.phase == .ready,
            let url = Bundle.main.url(forResource: "试洗样例", withExtension: "txt") {
             manual = true
@@ -161,22 +206,89 @@ final class LaundryApp: NSObject, NSApplicationDelegate {
         } else { openPanel() }
     }
     @objc func settings() {
-        if preferences == nil {
-            let view = NSHostingController(rootView: PreferencesView(session: state))
-            preferences = NSWindow(contentViewController: view)
-            preferences?.title = "Laundry 设置"
-            preferences?.styleMask = [.titled, .closable]
-            preferences?.isReleasedWhenClosed = false
-            preferences?.center()
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        preferences?.makeKeyAndOrderFront(nil)
+        if preferences.isShown { preferences.performClose(nil) }
+        else { showSettings() }
     }
-    func dismiss() { state.reset(); manual = false; panel?.orderOut(nil); hoverSince = nil; awaySince = nil }
+
+    @objc private func showSettings() {
+        guard !preferences.isShown, let button = status.button else { return }
+        let available = button.window?.screen?.visibleFrame.height ?? 600
+        let height = min(545, available - 18)
+        let installed = BundledModel.isInstalled()
+        let view = PreferencesView(session: state, height: height, modelInstalled: installed,
+            showsModel: needsModelGuide || !installed,
+            openPanel: { [weak self] in self?.openPanel() }, demo: { [weak self] in self?.demo() },
+            addTarget: { [weak self] in self?.chooseTarget() }, quit: { [weak self] in self?.quit() })
+        preferences.contentViewController = NSHostingController(rootView: view)
+        preferences.contentSize = NSSize(width: PreferencesView.width, height: height)
+        NSApp.activate(ignoringOtherApps: true)
+        preferences.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        preferences.contentViewController?.view.window?.title = state.settingsTitle
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        let outside = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] event in
+            self?.closeSettingsIfOutside(event)
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: [clicks, .keyDown]) { [weak self] event in
+            if event.type == .keyDown {
+                if event.keyCode == 53 { self?.preferences.performClose(nil); return nil }
+            } else {
+                self?.closeSettingsIfOutside(event)
+            }
+            return event
+        }
+        popoverMonitors = [outside, local].compactMap { $0 }
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        if needsModelGuide { UserDefaults.standard.set(true, forKey: modelGuideKey) }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popoverMonitors.forEach(NSEvent.removeMonitor)
+        popoverMonitors.removeAll()
+    }
+
+    private func closeSettingsIfOutside(_ event: NSEvent) {
+        guard preferences.isShown, let button = status.button else { return }
+        let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+        if preferences.contentViewController?.view.window?.frame.contains(point) == true { return }
+        let anchor = button.window?.convertToScreen(button.convert(button.bounds, to: nil))
+        if anchor?.contains(point) == true { return }
+        preferences.performClose(nil)
+    }
+
+    private func chooseTarget() {
+        preferences.performClose(nil)
+        let picker = NSOpenPanel()
+        picker.title = state.tr("添加触发应用", "Add a target application")
+        picker.prompt = state.tr("添加", "Add")
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.directoryURL = URL(fileURLWithPath: "/Applications")
+        picker.begin { [weak self] result in
+            guard let self else { return }
+            if result == .OK, let url = picker.url, let id = Bundle(url: url)?.bundleIdentifier,
+               !self.state.targets.contains(id) { self.state.targets.append(id) }
+            self.showSettings()
+        }
+    }
+
+    func dismiss() {
+        state.expanded = false
+        state.reset()
+        manual = false
+        compactOffset = nil
+        panel?.orderOut(nil)
+        hoverSince = nil
+        awaySince = nil
+    }
     @objc func quit() { state.reset(); NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) { state.reset() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openPanel()
+        if needsModelGuide { showSettings() }
+        else if !preferences.isShown { openPanel() }
         return true
     }
 }

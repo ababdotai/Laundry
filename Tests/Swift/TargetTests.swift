@@ -9,6 +9,14 @@ final class TargetTests: XCTestCase {
     func window(_ pid: Int32, _ layer: Int = 0, _ alpha: Double = 1) -> TargetWindow {
         TargetWindow(bounds: r, pid: pid, layer: layer, alpha: alpha)
     }
+    func testSupportedSystemLanguagesAndManualOverrides() {
+        XCTAssertTrue(AppLanguage.system.usesChinese(preferences: ["ja-JP", "zh-Hant-TW", "en-US"]))
+        XCTAssertFalse(AppLanguage.system.usesChinese(preferences: ["en-GB", "zh-Hans"]))
+        XCTAssertFalse(AppLanguage.system.usesChinese(preferences: ["fr-FR"]))
+        XCTAssertTrue(AppLanguage.chinese.usesChinese(preferences: ["en"]))
+        XCTAssertFalse(AppLanguage.english.usesChinese(preferences: ["zh"]))
+    }
+
     func testOccludingUnlistedAppWins() {
         XCTAssertEqual(TargetResolver.owner(at: p, windows: [window(7), window(5)], ownPID: 1), 7)
     }

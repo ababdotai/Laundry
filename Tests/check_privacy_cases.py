@@ -50,7 +50,7 @@ def main():
     start = time.monotonic()
     for case in CASES:
         text, wanted = parse(case)
-        review = Review(Document("txt", text.encode()), model)
+        review = Review(Document("txt", text.encode()), model, "fixture.txt")
         covered = set()
         for _, a,b,_ in review.hits:
             covered.update(range(a,b))

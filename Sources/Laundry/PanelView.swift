@@ -13,86 +13,165 @@ struct PanelView: View {
             : NSColor(srgbRed: 0.035, green: 0.43, blue: 0.42, alpha: 1)
     })
     @ObservedObject var s: Session
+    private var tr: (String, String) -> String { s.tr }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveringCopy = false
 
+    private var modelIsScanning: Bool {
+        s.phase == .scanning && s.activity.last?.event.stage == "scanning"
+    }
+
     private var title: String {
         switch s.phase {
-        case .idle: return s.isDropTarget ? "松手，开始检查" : "把文件拖进来"
-        case .scanning: return "正在检查文件"
-        case .review: return s.counts.isEmpty ? "请复核原文" : "选择要清洗的信息"
-        case .washing: return "正在清洗副本"
-        case .ready: return "副本已就绪"
-        case .failed: return "未能完成处理"
+        case .idle:
+            return s.isDropTarget
+                ? tr("松手，让 AI 查隐私", "Release to start the AI scan")
+                : tr("拖进文件，洗掉隐私", "Drop files to redact")
+        case .scanning:
+            return modelIsScanning ? tr("AI 正在识别隐私", "AI is finding private details") : tr("正在检查文件", "Inspecting files")
+        case .review: return s.counts.isEmpty ? tr("请复核原文", "Review the original") : tr("选择要清洗的信息", "Review findings")
+        case .washing: return tr("正在清洗副本", "Redacting copies")
+        case .ready: return tr("副本已就绪", "Copies are ready")
+        case .failed: return tr("未能完成处理", "Processing stopped")
         }
     }
 
     private var caption: String {
         switch s.phase {
-        case .idle: return "TXT、MD、CSV、JSON、文字 PDF"
-        case .scanning: return s.message
-        case .washing: return "正在重建并核对文件内容…"
+        case .idle:
+            return tr("AI 根据上下文查找姓名、住址等信息，再生成脱敏副本。",
+                      "AI looks for names and addresses in context. You get a redacted copy.")
+        case .scanning: return s.activity.last?.presentation(in: s).title ?? tr("正在读取文件…", "Reading files…")
+        case .washing: return tr("正在重建并核对文件内容…", "Rebuilding and verifying files…")
         case .ready:
-            if s.counts.isEmpty && s.uncertain.isEmpty { return "本次未检出敏感信息" }
-            if s.selected.isEmpty { return "已按你的选择保留内容" }
-            return "已处理 \(s.selected.count) 类信息"
+            if s.counts.isEmpty && s.uncertain.isEmpty { return tr("本次未检出敏感信息", "No sensitive content detected") }
+            if s.selected.isEmpty { return tr("已按你的选择保留内容", "Original content kept as selected") }
+            return tr("已处理 \(s.selected.count) 类信息", "Categories redacted · \(s.selected.count)")
         case .review, .failed:
             guard let first = s.inputNames.first else { return "" }
-            return s.inputNames.count == 1 ? first : "\(first) 等 \(s.inputNames.count) 个文件"
+            return s.inputNames.count == 1 ? first : tr("\(first) 等 \(s.inputNames.count) 个文件", "\(first) and \(s.inputNames.count - 1) more")
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack(spacing: 13) {
-                Drum(phase: s.phase, hovering: s.isDropTarget)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Laundry").font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(ink)
-                    Text(title).font(.system(size: 19, weight: .semibold))
-                    if !caption.isEmpty {
-                        Text(caption).font(.caption).foregroundStyle(ink).lineLimit(2)
-                    }
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                if s.expanded {
+                    ScrollView { workflow.frame(maxWidth: .infinity, alignment: .leading) }
+                } else {
+                    workflow
                 }
-                Spacer(minLength: 12)
+                Button {
+                    s.expanded.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: s.expanded ? "sidebar.trailing" : "list.bullet.rectangle")
+                        Text(s.expanded ? tr("收起详情", "Hide details") : tr("展开详情", "Show details"))
+                        Spacer()
+                        Image(systemName: s.expanded ? "chevron.left" : "chevron.right").font(.caption2)
+                    }
+                    .frame(minHeight: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).font(.callout).foregroundStyle(ink)
+                .accessibilityIdentifier("toggle-process")
             }
-            .padding(.trailing, 8)
-            if s.phase == .review { review }
-            if s.phase == .ready { ready }
-            if s.phase == .failed {
-                Text(s.message).font(.callout).fixedSize(horizontal: false, vertical: true)
-                Button("重新放入文件") { s.reset(); s.showPanel?() }
-                    .buttonStyle(.glass).controlSize(.large)
-            }
+            .padding(18)
+            .frame(width: Self.width, alignment: .leading)
+            .frame(maxHeight: s.expanded ? .infinity : nil, alignment: .top)
+            .overlay(alignment: .topTrailing) { closeButton }
+            if s.expanded { Divider(); ActivityView(s: s) }
         }
-        .padding(18)
-        .frame(width: Self.width, alignment: .leading)
-        .overlay(alignment: .topTrailing) {
-            Button { s.closePanel?() } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(ink)
-                    .frame(width: 22, height: 22).background(.primary.opacity(0.07), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(s.phase == .scanning || s.phase == .washing ? "取消处理" : "关闭")
-            .help(s.phase == .scanning || s.phase == .washing ? "取消本次处理" : "关闭浮窗")
-            .padding(8)
-        }
+        .frame(width: s.expanded ? s.detailSize.width : Self.width, height: s.expanded ? s.detailSize.height : nil)
+        .fixedSize()
         .background {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .fill(reduceTransparency ? Color(nsColor: .windowBackgroundColor)
                       : (scheme == .dark ? .black.opacity(0.29) : .white.opacity(0.38)))
         }
+        .environment(\.locale, s.locale)
         .sensoryFeedback(.success, trigger: s.phase) { _, next in next == .ready }
         .onChange(of: s.phase) { hoveringCopy = false }
     }
 
+    private var header: some View {
+        HStack(spacing: 13) {
+            Drum(cycle: s.drumCycle, hovering: s.isDropTarget)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 7) {
+                    Text(s.appName).font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ink)
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .accessibilityHidden(true)
+                            .symbolEffect(.pulse, options: .repeating, isActive: modelIsScanning && !reduceMotion)
+                        Text(tr("本机 AI", "On-device AI"))
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(lagoon)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(lagoon.opacity(0.12), in: Capsule())
+                    .fixedSize()
+                }
+                Text(title).font(.system(size: 19, weight: .semibold))
+                if !caption.isEmpty {
+                    Text(caption).font(.caption).foregroundStyle(ink)
+                        .lineLimit(s.phase == .idle ? nil : 2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+        }
+        .padding(.trailing, 8)
+        .overlay(WindowDragArea(hint: tr("拖动浮窗", "Drag to move the window")).accessibilityHidden(true))
+    }
+
+    private var workflow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if s.phase == .idle {
+                Text(tr("支持 TXT、MD、CSV、JSON、文字版 PDF", "Supports TXT, MD, CSV, JSON and text-based PDF"))
+                    .font(.caption).foregroundStyle(ink)
+            }
+            if s.phase == .review { review }
+            if s.phase == .ready { ready }
+            if s.phase == .failed {
+                Text(s.errorText(s.message)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Button(tr("重新放入文件", "Choose new files")) { s.reset(); s.showPanel?() }
+                    .buttonStyle(.glass).controlSize(.large)
+            }
+        }
+    }
+
+    private var closeButton: some View {
+        Button { s.closePanel?() } label: {
+            Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                .foregroundStyle(ink)
+                .frame(width: 22, height: 22).background(.primary.opacity(0.07), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(s.phase == .scanning || s.phase == .washing ? tr("取消处理", "Cancel processing") : tr("关闭", "Close"))
+        .help(s.phase == .scanning || s.phase == .washing ? tr("取消本次处理", "Cancel this job") : tr("关闭浮窗", "Close window"))
+        .padding(8)
+    }
+
+    private var sourceSummary: String? {
+        let detections = s.activity.map(\.event).filter { $0.stage == "detected" }
+        guard !detections.isEmpty else { return nil }
+        let ai = detections.compactMap(\.modelSpans).reduce(0, +)
+        let rules = detections.compactMap(\.ruleSpans).reduce(0, +)
+        return tr("AI 定位 \(ai) 个片段 · 规则匹配 \(rules) 次", "\(ai) AI spans · \(rules) rule matches")
+    }
+
     @ViewBuilder private var review: some View {
+        if let sourceSummary {
+            Label(sourceSummary, systemImage: "scope").font(.callout).foregroundStyle(ink)
+                .help(tr("同一段文字可能被多次识别。下方类别已合并重复命中。",
+                         "A passage can match more than once. Category counts below combine duplicate matches."))
+        }
         if !s.uncertain.isEmpty {
-            notice("可能还有未定位的" + s.uncertain.compactMap { labels[$0] }.joined(separator: "、") + "，请核对原文。")
+            notice(tr("请核对原文，可能还有未定位的", "Check the original for possible unlocated items: ") + s.categories(s.uncertain))
         }
         if !s.counts.isEmpty {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
@@ -104,16 +183,17 @@ struct PanelView: View {
                         HStack(spacing: 7) {
                             Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(checked ? lagoon : ink)
-                            Text(labels[k] ?? k).font(.system(size: 13, weight: .medium))
+                            Text(s.category(k)).font(.system(size: 13, weight: .medium))
                             Spacer()
-                            Text("\(s.counts[k] ?? 0) 处").font(.caption.monospacedDigit()).foregroundStyle(ink)
+                            Text(tr("\(s.counts[k] ?? 0) 处", "\(s.counts[k] ?? 0)")).font(.caption.monospacedDigit()).foregroundStyle(ink)
                         }
                         .frame(maxWidth: .infinity).padding(.horizontal, 10).frame(height: 33)
                         .background(.primary.opacity(checked ? 0.068 : 0.027), in: RoundedRectangle(cornerRadius: 10))
                         .contentShape(Rectangle())
                     }
                     .toggleStyle(.button).buttonStyle(.plain)
-                    .accessibilityLabel("\(labels[k] ?? k)，\(s.counts[k] ?? 0) 处")
+                    .accessibilityLabel("\(s.category(k)) · \(s.counts[k] ?? 0)")
+                    .accessibilityIdentifier("category-\(k)")
                 }
             }
             VStack(alignment: .leading, spacing: 7) {
@@ -123,7 +203,7 @@ struct PanelView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: s.detail ? "eye.slash" : "eye")
-                        Text(s.detail ? "收起命中片段" : "查看命中片段")
+                        Text(s.detail ? tr("收起命中片段", "Hide matched text") : tr("查看命中片段", "Show matched text"))
                         Spacer()
                         Image(systemName: s.detail ? "chevron.up" : "chevron.down")
                             .font(.caption2)
@@ -135,7 +215,7 @@ struct PanelView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(categoryOrder.filter { s.samples[$0] != nil }, id: \.self) { k in
-                                Text((labels[k] ?? k) + " · " + (s.samples[k] ?? []).joined(separator: "、"))
+                                Text(s.category(k) + " · " + (s.samples[k] ?? []).joined(separator: tr("、", ", ")))
                                     .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }.padding(.vertical, 4)
@@ -146,13 +226,13 @@ struct PanelView: View {
         if s.isPDF { pdfNote }
         VStack(spacing: 9) {
             if !s.selected.isEmpty {
-                Toggle("下次自动清洗所选类别", isOn: $s.remember)
+                Toggle(tr("下次自动清洗所选类别", "Auto-redact these categories next time"), isOn: $s.remember)
                     .toggleStyle(.switch).controlSize(.mini).font(.caption)
-                    .accessibilityLabel("下次自动清洗所选类别")
+                    .accessibilityLabel(tr("下次自动清洗所选类别", "Auto-redact these categories next time"))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Button { s.wash() } label: {
-                Label(s.selected.isEmpty ? "保留内容并生成副本" : "清洗 \(s.selected.count) 类信息",
+                Label(s.selected.isEmpty ? tr("保留内容并生成副本", "Keep content and create copies") : tr("清洗 \(s.selected.count) 类信息", "Redact selected categories (\(s.selected.count))"),
                       systemImage: s.selected.isEmpty ? "doc.on.doc" : "drop.fill")
                     .font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity)
             }
@@ -163,7 +243,7 @@ struct PanelView: View {
     }
 
     @ViewBuilder private var ready: some View {
-        if !s.uncertain.isEmpty || s.selected.count < s.counts.count { notice("副本含未处理或待复核的内容。") }
+        if !s.uncertain.isEmpty || s.selected.count < s.counts.count { notice(tr("副本含未处理或待复核的内容。", "The copies contain items left unchanged or requiring review.")) }
         if s.isPDF { pdfNote }
         if let first = s.files.first {
             HStack(spacing: 10) {
@@ -171,8 +251,8 @@ struct PanelView: View {
                     .resizable().aspectRatio(contentMode: .fit).frame(width: 34, height: 38)
                     .rotationEffect(.degrees(hoveringCopy && !reduceMotion ? -5 : 0))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("拖出 \(s.files.count) 个副本").font(.headline)
-                    Text(s.files.count == 1 ? first.lastPathComponent : "\(first.lastPathComponent) 等 \(s.files.count) 份")
+                    Text(tr("拖出 \(s.files.count) 个副本", "Drag out copies (\(s.files.count))")).font(.headline)
+                    Text(s.files.count == 1 ? first.lastPathComponent : tr("\(first.lastPathComponent) 等 \(s.files.count) 份", "\(first.lastPathComponent) and \(s.files.count-1) more"))
                         .font(.caption).lineLimit(1).foregroundStyle(ink)
                 }
                 Spacer()
@@ -184,13 +264,13 @@ struct PanelView: View {
             .onHover { hoveringCopy = $0 }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveringCopy)
             Button { NSWorkspace.shared.activateFileViewerSelecting(s.files) } label: {
-                Label("在 Finder 中查看", systemImage: "folder")
+                Label(tr("在 Finder 中查看", "Show in Finder"), systemImage: "folder")
             }.buttonStyle(.plain).foregroundStyle(ink).font(.caption)
         }
     }
 
     private var pdfNote: some View {
-        Label("PDF 副本仅保留文字，图片、批注与原排版会移除。", systemImage: "doc.plaintext")
+        Label(tr("PDF 副本仅保留文字，图片、批注与原排版会移除。", "PDF copies retain text only. Images, annotations, and original layout are removed."), systemImage: "doc.plaintext")
             .font(.caption).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
     }
     private func notice(_ text: String) -> some View {

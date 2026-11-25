@@ -9,6 +9,17 @@ let defaultTargets = ["com.google.Chrome", "com.openai.codex"]
 struct EngineEvent: Decodable {
     var type: String
     var message: String?
+    var stage: String?
+    var index: Int?
+    var characters: Int?
+    var classifications: Int?
+    var localizations: Int?
+    var modelSpans: Int?
+    var ruleSpans: Int?
+    var repeats: Int?
+    var outputName: String?
+    var method: String?
+    var selection: [String]?
     var counts: [String: Int]?
     var samples: [String: [String]]?
     var uncertain: [String]?
@@ -34,12 +45,13 @@ final class EngineJob {
     }
 
     func start(paths: [URL], event: @escaping (EngineEvent) -> Void, ended: @escaping () -> Void) throws {
-        guard let root = Bundle.main.resourceURL, let exe = Bundle.main.executableURL else { throw CocoaError(.fileNoSuchFile) }
+        guard let root = Bundle.main.resourceURL, let exe = Bundle.main.executableURL,
+              let model = BundledModel.directory else { throw CocoaError(.fileNoSuchFile) }
         process.executableURL = root.appendingPathComponent("Runtime/bin/python3.13")
         process.arguments = ["-s", "-B", "-u", root.appendingPathComponent("Engine/worker.py").path]
         process.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
                                "TMPDIR": NSTemporaryDirectory(), "PYTHONNOUSERSITE": "1",
-                               "LAUNDRY_MODEL": root.appendingPathComponent("Model").path, "LAUNDRY_PDF_TOOL": exe.path,
+                               "LAUNDRY_MODEL": model.path, "LAUNDRY_PDF_TOOL": exe.path,
                                "LAUNDRY_OUTPUT": Self.outputRoot.path]
         process.standardInput = input
         process.standardOutput = output
@@ -80,7 +92,10 @@ enum Phase { case idle, scanning, review, washing, ready, failed }
 
 final class Session: ObservableObject {
     @Published var isDropTarget = false
-    @Published var phase = Phase.idle
+    private(set) var drumCycle = DrumCycle()
+    @Published var phase = Phase.idle {
+        didSet { drumCycle.transition(to: phase, at: Date()) }
+    }
     @Published var message = ""
     @Published var counts = [String: Int]()
     @Published var samples = [String: [String]]()
@@ -90,6 +105,32 @@ final class Session: ObservableObject {
     @Published var inputNames = [String]()
     @Published var remember = false
     @Published var detail = false
+    @Published var detailSize = CGSize(width: 744, height: 510)
+    @Published var expanded = false { didSet { onResize?() } }
+    @Published var activity = [ActivityEntry]()
+    private static var savedLanguage: AppLanguage {
+        AppLanguage(rawValue: UserDefaults.standard.string(forKey: "language") ?? "") ?? .system
+    }
+    @Published var language = Session.savedLanguage {
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: "language")
+            refreshLanguage()
+        }
+    }
+    @Published private(set) var chinese = Session.savedLanguage.usesChinese()
+    var languageChanged: (() -> Void)?
+    private var started = ProcessInfo.processInfo.systemUptime
+
+    func refreshLanguage() {
+        chinese = language.usesChinese()
+        languageChanged?()
+        onResize?()
+    }
+
+    private func record(_ event: EngineEvent) {
+        activity.append(ActivityEntry(elapsed: ProcessInfo.processInfo.systemUptime - started, event: event))
+    }
+
     @Published var targets = UserDefaults.standard.stringArray(forKey: "targets") ?? defaultTargets {
         didSet { UserDefaults.standard.set(targets, forKey: "targets") }
     }
@@ -123,14 +164,22 @@ final class Session: ObservableObject {
         inputNames = []
         remember = false
         detail = false
+        selected = []
+        activity = []
+        message = ""
     }
 
     func scan(_ urls: [URL]) {
         reset()
         phase = .scanning
         inputNames = urls.map(\.lastPathComponent)
-        message = "正在读取文件…"
+        started = ProcessInfo.processInfo.systemUptime
+        record(EngineEvent(type: "start"))
         showPanel?()
+        guard BundledModel.isInstalled() else {
+            fail("应用内的模型文件不完整，请重新安装完整的应用。")
+            return
+        }
         let current = generation
         let worker = EngineJob()
         job = worker
@@ -147,7 +196,7 @@ final class Session: ObservableObject {
                 self.job = nil
             })
             scheduleDeadline()
-        } catch { fail("本地引擎无法启动。请使用完整的 Laundry.app。") }
+        } catch { fail("本地引擎无法启动，请重新打开完整的应用。") }
     }
 
     private func scheduleDeadline() {
@@ -160,7 +209,7 @@ final class Session: ObservableObject {
     private func receive(_ update: EngineEvent) {
         switch update.type {
         case "progress":
-            message = update.message ?? message
+            record(update)
             scheduleDeadline()
         case "review":
             deadline?.invalidate()
@@ -168,6 +217,7 @@ final class Session: ObservableObject {
             samples = update.samples ?? [:]
             uncertain = update.uncertain ?? []
             selected = Set(counts.keys)
+            record(EngineEvent(type: "review", counts: counts, uncertain: uncertain))
             phase = .review
             onResize?()
             if uncertain.isEmpty && selected.isSubset(of: automatic) { wash() }
@@ -176,6 +226,7 @@ final class Session: ObservableObject {
             files = (update.files ?? []).map { URL(fileURLWithPath: $0) }
             guard !files.isEmpty else { fail("未能生成副本。"); return }
             if remember { automatic.formUnion(selected) }
+            record(EngineEvent(type: "ready"))
             phase = .ready
             onResize?()
         case "error": fail(update.message ?? "检查未完成。")
@@ -185,6 +236,7 @@ final class Session: ObservableObject {
 
     func wash() {
         guard phase == .review else { return }
+        record(EngineEvent(type: "wash", method: method, selection: categoryOrder.filter(selected.contains)))
         phase = .washing
         onResize?()
         scheduleDeadline()
@@ -196,6 +248,7 @@ final class Session: ObservableObject {
         deadline?.invalidate()
         job?.stop()
         phase = .failed
+        record(EngineEvent(type: "error", message: reason))
         message = reason
         onResize?()
     }

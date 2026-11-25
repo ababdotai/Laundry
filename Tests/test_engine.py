@@ -32,7 +32,7 @@ class EngineTests(unittest.TestCase):
 
     def wash(self, text, kind="txt", categories=None, mode="replace"):
         raw = text.encode() if isinstance(text, str) else text
-        review = Review(Document(kind, raw), NoSpans())
+        review = Review(Document(kind, raw), NoSpans(), "sample." + kind)
         [out] = publish([review], set(FIELDS if categories is None else categories), mode, self.root)
         return Path(out).read_bytes()
 
@@ -53,12 +53,28 @@ class EngineTests(unittest.TestCase):
         self.assertIn("[ACCOUNT_", self.wash("4111 1111 1111 1111").decode())
 
     def test_multi_file_consistency_and_permissions(self):
-        docs = [Review(Document("txt", b"abc@example.test"), NoSpans()) for _ in range(3)]
+        docs = [Review(Document("txt", b"abc@example.test"), NoSpans(), "sample.txt") for _ in range(3)]
         out = [Path(s) for s in publish(docs, {"email"}, "replace", self.root)]
         self.assertEqual(len(set(out)), 3)
+        self.assertEqual({p.name for p in out}, {"sample-（脱敏版）.txt"})
         self.assertEqual(len({p.read_bytes() for p in out}), 1)
         self.assertEqual(stat.S_IMODE(out[0].stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(out[0].parent.stat().st_mode), 0o700)
+
+    def test_output_names_preserve_unicode_dotfiles_extension_and_batch(self):
+        names = [".原稿.v1.MARKDOWN", "甲/合同.MD", "乙/合同.MD", "resume-（脱敏版）.txt"]
+        reviews = [Review(Document("md", str(i).encode()), NoSpans(), name) for i, name in enumerate(names)]
+        copies = [Path(p) for p in publish(reviews, set(), "replace", self.root)]
+        self.assertEqual([p.name for p in copies],
+                         [".原稿.v1-（脱敏版）.MARKDOWN", "合同-（脱敏版）.MD", "合同-（脱敏版）.MD",
+                          "resume-（脱敏版）-（脱敏版）.txt"])
+        self.assertEqual([p.read_text() for p in copies], ["0", "1", "2", "3"])
+
+    def test_overlong_copy_name_rolls_back_batch(self):
+        reviews = [Review(Document("txt", b"ok"), NoSpans(), name) for name in ("first.txt", "a"*251 + ".txt")]
+        with self.assertRaisesRegex(Problem, "文件名过长"):
+            publish(reviews, set(), "replace", self.root)
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_selective_and_delete(self):
         self.assertEqual(self.wash("a@b.test 13800001234", categories=["phone"], mode="remove"), b"a@b.test ")
@@ -114,10 +130,10 @@ class EngineTests(unittest.TestCase):
     def test_snapshot_source_change(self):
         src = self.root / "person-a@b.test.txt"
         src.write_bytes(b"a@b.test")
-        review = Review(Document(*read_snapshot(src)), NoSpans())
+        review = Review(Document(*read_snapshot(src)), NoSpans(), src.name)
         src.write_bytes(b"new unreviewed contents")
         [url] = publish([review], {"email"}, "replace", self.root)
-        self.assertEqual(Path(url).name, "Laundry-01.txt")
+        self.assertEqual(Path(url).name, "person-a@b.test-（脱敏版）.txt")
         self.assertEqual(Path(url).read_bytes(), b"[EMAIL_1]")
         self.assertEqual(src.read_bytes(), b"new unreviewed contents")
 
@@ -125,7 +141,7 @@ class EngineTests(unittest.TestCase):
         class Multi:
             def locate(self, text):
                 return [("person", 1, 7), ("address", 4, 9)], set()
-        review = Review(Document("txt", b"xABCDEFGHy"), Multi())
+        review = Review(Document("txt", b"xABCDEFGHy"), Multi(), "sample.txt")
         [out] = publish([review], {"person", "address"}, "remove", self.root)
         self.assertEqual(Path(out).read_bytes(), b"xy")
         with self.assertRaises(Problem): publish([review], {"bogus"}, "remove", self.root)
@@ -133,12 +149,12 @@ class EngineTests(unittest.TestCase):
     def test_known_name_in_a_second_file_with_no_context(self):
         class Located:
             def locate(self, text): return [("person", 0, 4)], set()
-        a = Review(Document("txt", b"Amir signed."), Located())
-        b = Review(Document("txt", b"Amir vs Amira."), NoSpans())
+        a = Review(Document("txt", b"Amir signed."), Located(), "named.txt")
+        b = Review(Document("txt", b"Amir vs Amira."), NoSpans(), "sample.txt")
         complete_repeats([a, b])
         self.assertEqual(b.hits, {(0, 0, 4, "person")})
         # An ambiguous remaining substring makes the current verifier stop safely.
-        b = Review(Document("txt", b"Amir only."), NoSpans())
+        b = Review(Document("txt", b"Amir only."), NoSpans(), "sample.txt")
         complete_repeats([a, b])
         files = publish([a, b], {"person"}, "replace", self.root)
         self.assertEqual(Path(files[1]).read_bytes(), b"[PERSON_1] only.")
@@ -146,8 +162,8 @@ class EngineTests(unittest.TestCase):
     def test_no_partial_batch_if_second_document_fails(self):
         class FirstOnly:
             def locate(self, text): return [("person", 0, 4)], set()
-        a = Review(Document("md", b"a@b.test"), NoSpans())
-        b = Review(Document("md", b"Amir and Amir"), FirstOnly())
+        a = Review(Document("md", b"a@b.test"), NoSpans(), "sample.txt")
+        b = Review(Document("md", b"Amir and Amir"), FirstOnly(), "named.md")
         with self.assertRaises(Problem): publish([a,b], {"person", "email"}, "replace", self.root)
         self.assertFalse(list(self.root.iterdir()))
 
@@ -211,6 +227,7 @@ class EngineTests(unittest.TestCase):
         hits, _ = flash.locate(text)
         self.assertEqual(hits, [("person", 1448, 1453)])
         self.assertEqual(len(flash.model.calls), 5)
+        self.assertEqual((flash.classification_passes, flash.location_passes), (2, 3))
 
 if __name__ == "__main__":
     unittest.main()

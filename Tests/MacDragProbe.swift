@@ -58,7 +58,7 @@ case "source":
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     let frame = NSScreen.main!.visibleFrame
-    let panel = NSPanel(contentRect: NSRect(x: frame.minX+10,y: frame.minY+60,width: 165,height: 84),
+    let panel = NSPanel(contentRect: NSRect(x: frame.maxX-180,y: frame.minY+60,width: 165,height: 84),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.level = .floating; panel.hidesOnDeactivate = false
     panel.contentView = Source()
@@ -67,8 +67,34 @@ case "source":
 case "focus":
     let target = NSRunningApplication(processIdentifier: Int32(args[1])!)!
     target.activate(options: [])
+case "owner":
+    let p = CGPoint(x: Int(args[1])!, y: Int(args[2])!)
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? []
+    for w in list {
+        guard let layer = w[kCGWindowLayer as String] as? Int, (0...8).contains(layer),
+              let box = w[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: box),
+              rect.contains(p), let pid = w[kCGWindowOwnerPID as String] as? Int else { continue }
+        print(pid)
+        break
+    }
 case "windows":
     for r in windows(Int32(args[1])!) { print(Int(r.minX), Int(r.minY), Int(r.width), Int(r.height)) }
+case "status", "status-point":
+    let app = AXUIElementCreateApplication(Int32(args[1])!)
+    let root = attr(app, kAXExtrasMenuBarAttribute).map { $0 as! AXUIElement } ?? app
+    guard let button = nodes(root).first(where: {
+        attr($0, kAXRoleAttribute) as? String == kAXMenuBarItemRole &&
+        (["文件洗衣机", "Laundry"].contains(attr($0, kAXDescriptionAttribute) as? String ?? "")
+         || attr($0, kAXIdentifierAttribute) as? String == "laundry-status")
+    }) else { exit(2) }
+    if args[0] == "status" {
+        exit(AXUIElementPerformAction(button, kAXPressAction as CFString) == .success ? 0 : 2)
+    }
+    guard let v = attr(button, kAXPositionAttribute), let s = attr(button, kAXSizeAttribute) else { exit(2) }
+    var p = CGPoint.zero, size = CGSize.zero
+    AXValueGetValue(v as! AXValue, .cgPoint, &p)
+    AXValueGetValue(s as! AXValue, .cgSize, &size)
+    print(Int(p.x+size.width/2), Int(p.y+size.height/2))
 case "ax", "press", "point":
     let app = AXUIElementCreateApplication(Int32(args[1])!)
     let elements = nodes(app)

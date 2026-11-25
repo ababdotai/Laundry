@@ -46,16 +46,40 @@ def main():
 
         page = d/"drop.html"
         page.write_text(PAGE)
-        second = d/"additional.md"
+        second = d/"additional.v2.MD"
         second.write_text("Follow up at team@example.test. Keep the blue cover.")
         profile = d/"Chrome"
-        if subprocess.run(["pgrep", "-xf", str(APP/"Contents/MacOS/Laundry")], capture_output=True).returncode:
+        launching = subprocess.run(["pgrep", "-xf", str(APP/"Contents/MacOS/Laundry")], capture_output=True).returncode != 0
+        first_launch = launching and subprocess.run(
+            ["defaults", "read", "local.laundry.mac", "hasSeenBundledModelGuide"],
+            capture_output=True, text=True).stdout.strip() != "1"
+        if launching:
             subprocess.run(["open", "-g", str(APP)], check=True)
         app = int(wait(lambda: subprocess.run(["pgrep","-xf",str(APP/"Contents/MacOS/Laundry")],
                                               capture_output=True,text=True).stdout.strip()))
-        wait(lambda: "试洗示例文件" in probe("ax",app))
-        if windows(app):
+        def visible(zh, en):
+            tree = probe("ax", app)
+            return zh in tree or en in tree
+        wait(lambda: "AXMenuBarItem" in probe("ax", app))
+        if first_launch:
+            wait(lambda: "Decider Flash v1.3" in probe("ax", app))
+        elif windows(app):
             raise RuntimeError("Close the open Laundry panel before the desktop smoke test.")
+        elif "AXPopover" not in probe("ax", app):
+            probe("status", app)
+        wait(lambda: "app-language" in probe("ax", app))
+        settings = probe("ax", app)
+        assert all(key in settings for key in ("demo", "open-wash-panel", "model-guide"))
+        if "Decider Flash v1.3" not in settings:
+            probe("press", app, "model-guide")
+        wait(lambda: "Decider Flash v1.3" in probe("ax", app))
+        assert visible("已内置", "Included")
+        # Clicking the middle of the row should work just like pressing its chevron.
+        probe("click", *probe("point", app, "model-guide").split())
+        wait(lambda: visible("已收起", "Collapsed") and "Decider Flash v1.3" not in probe("ax", app))
+        assert not subprocess.run(["pgrep", "-P", str(app)], capture_output=True).stdout
+        probe("status", app)
+        wait(lambda: "AXPopover" not in probe("ax", app))
         with subprocess.Popen([CHROME, "--user-data-dir="+str(profile),"--remote-debugging-port=0","--no-first-run",
                 "--disable-sync","--no-default-browser-check","--disable-extensions","--disable-background-networking",
                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost","--app="+page.as_uri()],
@@ -78,11 +102,15 @@ def main():
                 window = windows(chrome.pid)[0]
                 target = center(window)
                 for cancel in [True, False]:
+                    wait(lambda: probe("owner", *fixture) == str(source.pid))
                     probe("begin",*fixture)
                     time.sleep(.4)
-                    assert not windows(app), "Unexpected panel above the non-target source"
+                    assert not windows(app), ("Panel above the source", fixture, probe("owner", *fixture), source.pid, windows(app))
                     probe("move",*target)
                     rect = wait(lambda: windows(app))[0]
+                    wait(lambda: visible("拖进文件，洗掉隐私", "Drop files to redact"))
+                    assert visible("本机 AI", "On-device AI")
+                    assert visible("再生成脱敏副本", "get a redacted copy")
                     assert not subprocess.run(["pgrep","-P",str(app)],capture_output=True).stdout
                     if cancel:
                         probe("cancel")
@@ -90,24 +118,67 @@ def main():
                     else:
                         spot = center(rect,.7)
                         probe("move",*spot)
+                        wait(lambda: visible("松手，让 AI 查隐私", "Release to start the AI scan"))
                         probe("end",*spot)
                 wait(lambda: "wash-selection" in probe("ax",app))
+                assert visible("规则匹配", "rule matches")
+                compact = windows(app)[0]
+                grip = compact[0]+65, compact[1]+36
+                moved = grip[0]-85 if grip[0] > 180 else grip[0]+85, grip[1]+40
+                probe("begin", *grip)
+                probe("move", *moved)
+                probe("end", *moved)
+                wait(lambda: abs(windows(app)[0][0] - compact[0]) >= 55)
+                compact = windows(app)[0]
+                probe("click", *probe("point", app, "toggle-process").split())
+                wait(lambda: windows(app)[0][2] > compact[2]+200)
+                wait(lambda: visible("已汇总文件命中", "File findings combined"))
+                assert "additional.v2.MD" in probe("ax", app)
+                previous = subprocess.run(["defaults", "read", "local.laundry.mac", "language"],
+                                          capture_output=True, text=True).stdout.strip() or "system"
+                probe("status", app)
+                try:
+                    wait(lambda: "app-language" in probe("ax", app))
+                    probe("press", app, "English")
+                    wait(lambda: "File findings combined" in probe("ax", app))
+                    english = probe("ax", app)
+                    for label in ("AXWindow | Laundry |", "AXStaticText |  |  | Laundry |", "AXPopover |  | Laundry Settings", "open-wash-panel"):
+                        assert label in english, label
+                    probe("press", app, "简体中文")
+                    wait(lambda: "已汇总文件命中" in probe("ax", app))
+                    chinese = probe("ax", app)
+                    for label in ("AXWindow | 文件洗衣机 |", "AXStaticText |  |  | 文件洗衣机 |", "AXPopover |  | 文件洗衣机设置", "open-wash-panel"):
+                        assert label in chinese, label
+                finally:
+                    restore = {"chinese": "简体中文", "english": "English", "system": "跟随系统"}[previous]
+                    probe("press", app, restore)
+                    probe("status", app)
+                probe("click", *probe("point", app, "toggle-process").split())
+                wait(lambda: windows(app)[0] == compact)
                 # The whole disclosure row and the whole category tile should respond on first click.
                 probe("click",*probe("point",app,"toggle-samples").split())
                 wait(lambda: "lin.xiaohe@example.test" in probe("ax",app))
                 probe("click",*probe("point",app,"toggle-samples").split())
                 wait(lambda: "lin.xiaohe@example.test" not in probe("ax",app))
-                probe("click",*probe("point",app,"邮箱，").split())
-                wait(lambda: "清洗 3 类信息" in probe("ax",app))
-                probe("click",*probe("point",app,"邮箱，").split())
-                wait(lambda: "清洗 4 类信息" in probe("ax",app))
+                probe("click",*probe("point",app,"category-email").split())
+                wait(lambda: visible("清洗 3 类信息", "Redact selected categories (3)"))
+                probe("click",*probe("point",app,"category-email").split())
+                wait(lambda: visible("清洗 4 类信息", "Redact selected categories (4)"))
                 assert not results(), "Browser received a file before the wash"
                 probe("click",*probe("point",app,"wash-selection").split())
-                wait(lambda: "副本已就绪" in probe("ax",app))
-                start = tuple(map(int,probe("point",app,"拖出 2 个副本").split()))
+                wait(lambda: visible("副本已就绪", "Copies are ready"))
+                probe("click", *probe("point", app, "toggle-process").split())
+                wait(lambda: visible("副本已通过回读校验", "Copy verified from disk"))
+                assert "additional.v2-（脱敏版）.MD" in probe("ax", app)
+                panel = windows(app)[0]
+                drag_label = "拖出 2 个副本" if "拖出 2 个副本" in probe("ax", app) else "Drag out copies (2)"
+                start = tuple(map(int,probe("point",app,drag_label).split()))
                 probe("begin",*start)
                 # Choose a point in the actual receiver and outside the Laundry panel.
-                choices = [center(window,.25), center(window,.65)]
+                choices = [(window[0]+round(window[2]*x), window[1]+round(window[3]*y))
+                           for y in (.18, .4, .7, .88) for x in (.2, .5, .8)]
+                choices = [p for p in choices if not (panel[0] <= p[0] <= panel[0]+panel[2]
+                                                   and panel[1] <= p[1] <= panel[1]+panel[3])]
                 spot = max(choices,key=lambda t: abs(t[1]-start[1]))
                 probe("move",*spot)
                 probe("end",*spot)
@@ -115,7 +186,7 @@ def main():
                     files = results()
                     return files if len(files) == 2 else None
                 received = dict(wait(both))
-                assert set(received) == {"Laundry-01.txt","Laundry-02.md"}
+                assert set(received) == {"试洗样例-（脱敏版）.txt","additional.v2-（脱敏版）.MD"}
                 joined = "".join(received.values())
                 for secret in ("林小禾","13800001234","lin.xiaohe","示例路","team@example.test"):
                     assert secret not in joined

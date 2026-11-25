@@ -72,6 +72,8 @@ class Flash:
     def locate(self, text):
         # Each short window overlaps its predecessor; the rules always see the whole document.
         step, size = 1200, 1450
+        self.classification_passes = 0
+        self.location_passes = 0
         findings, uncertain = [], set()
         for offset in range(0, len(text), step):
             chunk = text[offset:offset+size]
@@ -80,6 +82,7 @@ class Flash:
             coarse = self.model.decide({"state": chunk, "questions": {
                 k: {"type": "noul", "instructions": "Does this text contain " + v + "?"}
                 for k, v in FIELDS.items()}})["answers"]
+            self.classification_passes += 1
             targets = {}
             for k in FIELDS:
                 score = coarse[k]["noul"]
@@ -89,10 +92,12 @@ class Flash:
                     targets[k] = {"type": "locate", "instructions": EXTRACTION[k]}
             if targets:
                 fine = self.model.decide({"state": chunk, "questions": targets})["answers"]
+                self.location_passes += 1
                 retry = {k: {"type": "locate", "instructions": SHORT_LABELS[k]} for k in targets
                          if not fine[k]["spans"] and coarse[k]["noul"] >= 0.65}
                 if retry:
                     fine.update(self.model.decide({"state": chunk, "questions": retry})["answers"])
+                    self.location_passes += 1
                 for k in targets:
                     spans = fine[k]["spans"]
                     if not spans and coarse[k]["noul"] >= 0.65:

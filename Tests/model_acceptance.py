@@ -48,9 +48,12 @@ def main():
         events = [json.loads(x) for x in run.stdout.splitlines() if x.startswith("{")]
         if not events or events[-1]["type"] != "ready":
             raise AssertionError((events[-1:] or run.stderr[-500:]))
+        for stage in ("reading", "parsed", "scanning", "detected", "matched", "verified"):
+            assert [e["index"] for e in events if e.get("stage") == stage] == list(range(1, len(CASES)+1))
         leaks, lost = [], []
         for output, (name, _, secrets, keep) in zip(events[-1]["files"], CASES, strict=True):
             path = Path(output)
+            assert path.name == Path(name).stem + "-（脱敏版）" + Path(name).suffix
             content = path.read_text() if path.suffix != ".pdf" else subprocess.check_output(
                 [str(APP/"MacOS/Laundry"), "--pdf", "extract"], input=path.read_bytes()).decode()
             if path.suffix == ".pdf": content = "".join(json.loads(content))

@@ -1,5 +1,6 @@
 """One local job per process. The GUI owns stdin; closing it releases the session."""
 import collections
+import errno
 import gc
 import json
 import os
@@ -24,11 +25,14 @@ def emit(kind, **fields):
 
 
 class Review:
-    def __init__(self, doc, model):
+    def __init__(self, doc, model, source_name):
+        self.source_name = Path(source_name).name
         self.doc = doc
         fine, uncertain = model.locate(doc.surface)
         self.hits = set()
         rule_spans = list(rules(doc.surface))
+        self.model_spans = len(fine)
+        self.rule_spans = len(rule_spans)
         for category, a, b in [*rule_spans, *fine]:
             for i, left, right in doc.intersect(a, b):
                 self.hits.add((i, left, right, category))
@@ -103,7 +107,7 @@ def normalized(text):
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
-def publish(reviews, selected, method, root):
+def publish(reviews, selected, method, root, verified=None):
     if method not in {"replace", "remove"} or selected - FIELDS.keys():
         raise Problem("清洗设置无效。")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -114,7 +118,26 @@ def publish(reviews, selected, method, root):
             doc = review.doc
             expected, secrets = review.transform(selected, method, tokens)
             data = doc.render(expected)
-            checked = Document(doc.kind, data, verifying=True)
+            source = Path(review.source_name)
+            name = source.stem + "-（脱敏版）" + source.suffix
+            out = stage / name
+            try:
+                try:
+                    stream = out.open("xb")
+                except FileExistsError:
+                    # Same basename from different source directories. Preserve both names.
+                    folder = stage / f"file-{n}"
+                    folder.mkdir(mode=0o700)
+                    out = folder / name
+                    stream = out.open("xb")
+            except OSError as exc:
+                if exc.errno == errno.ENAMETOOLONG:
+                    raise Problem("添加脱敏后缀后文件名过长。请缩短原文件名后重试。") from exc
+                raise
+            with stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(data)
+            checked = Document(doc.kind, out.read_bytes(), verifying=True)
             actual = [s.text for s in checked.slots]
             if doc.kind == "pdf":
                 same = normalized("".join(expected)) == normalized("".join(actual))
@@ -128,14 +151,12 @@ def publish(reviews, selected, method, root):
                     raise Problem("复核发现所选内容仍在副本中。请检查原文中的重复项或调整处理方式。")
             if doc.kind == "csv" and [len(row) for row in checked.layout] != [len(row) for row in doc.layout]:
                 raise Problem("副本的 CSV 列结构发生变化。")
-            out = stage / f"Laundry-{n:02d}.{doc.kind}"
-            with open(out, "xb") as f:
-                os.chmod(out, 0o600)
-                f.write(data)
-            files.append(str(out))
+            files.append(out.relative_to(stage))
+            if verified:
+                verified(n, name)
         destination = root / ("wash-" + stage.name.removeprefix(".pending-"))
         stage.rename(destination)
-        return [str(destination / Path(file).name) for file in files]
+        return [str(destination / file) for file in files]
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
@@ -149,20 +170,31 @@ def run():
         raise Problem("每次可检查 1–16 个文件。")
     docs = []
     total = 0
-    for raw in paths:
+    for i, raw in enumerate(paths, 1):
+        emit("progress", stage="reading", index=i)
         kind, data = read_snapshot(Path(raw))
         doc = Document(kind, data)
         total += len(doc.surface)
         if total > 250_000:
             raise Problem("一批文件的文字总量超过 25 万字符，请分批检查。")
         docs.append(doc)
-    emit("progress", message="正在载入本地 Decider Flash…")
+        emit("progress", stage="parsed", index=i, characters=len(doc.surface))
+    emit("progress", stage="loading")
     model = Flash(os.environ["LAUNDRY_MODEL"])
+    emit("progress", stage="loaded")
     reviews = []
     for i, doc in enumerate(docs, 1):
-        emit("progress", message=f"正在检查第 {i} / {len(docs)} 个文件…")
-        reviews.append(Review(doc, model))
+        emit("progress", stage="scanning", index=i)
+        review = Review(doc, model, paths[i-1])
+        reviews.append(review)
+        emit("progress", stage="detected", index=i, modelSpans=review.model_spans,
+             ruleSpans=review.rule_spans, uncertain=review.uncertain,
+             classifications=model.classification_passes, localizations=model.location_passes)
+    before = [len(r.hits) for r in reviews]
     complete_repeats(reviews)
+    for i, (review, previous) in enumerate(zip(reviews, before), 1):
+        emit("progress", stage="matched", index=i, counts=dict(collections.Counter(h[3] for h in review.hits)),
+             repeats=len(review.hits) - previous)
     del model
     gc.collect()
     import mlx.core as mx
@@ -178,7 +210,8 @@ def run():
     if not line:
         return
     wash = json.loads(line)
-    result = publish(reviews, set(wash["selected"]), wash["method"], Path(os.environ["LAUNDRY_OUTPUT"]))
+    result = publish(reviews, set(wash["selected"]), wash["method"], Path(os.environ["LAUNDRY_OUTPUT"]),
+                     verified=lambda n, name: emit("progress", stage="verified", index=n, outputName=name))
     emit("ready", files=result)
 
 

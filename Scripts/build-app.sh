@@ -17,6 +17,7 @@ app="dist/Laundry.app/Contents"
 res="$app/Resources"
 mkdir -p "$app/MacOS" "$res" .setup/Laundry.iconset
 cp Info.plist "$app/Info.plist"
+rsync -a Resources/*.lproj "$res/"
 cp .build/release/Laundry "$app/MacOS/Laundry"
 swift Scripts/icon.swift .setup/Laundry.iconset
 iconutil -c icns .setup/Laundry.iconset -o "$res/Laundry.icns"

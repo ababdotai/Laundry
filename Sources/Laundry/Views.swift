@@ -69,6 +69,19 @@ struct DragSurface: NSViewRepresentable {
         view.urls = session.files
         view.changed = session.onInternalDrag
         view.delivered = session.onDelivered
-        view.setAccessibilityLabel("拖出已检查的副本")
+        view.setAccessibilityLabel(session.tr("拖出已检查的副本", "Drag checked copies"))
     }
+}
+
+struct WindowDragArea: NSViewRepresentable {
+    let hint: String
+
+    final class Handle: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    }
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) { view.toolTip = hint }
 }
