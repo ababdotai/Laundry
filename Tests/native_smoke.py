@@ -89,7 +89,7 @@ def main():
         probe("status", app)
         wait(lambda: "AXPopover" not in probe("ax", app))
         with subprocess.Popen([CHROME, "--user-data-dir="+str(profile),"--remote-debugging-port=0","--no-first-run",
-                "--disable-sync","--no-default-browser-check","--disable-extensions","--disable-background-networking",
+                "--window-position=40,110","--window-size=730,550","--disable-sync","--no-default-browser-check","--disable-extensions","--disable-background-networking",
                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost","--app="+page.as_uri()],
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as chrome, \
              subprocess.Popen([str(helper),"source", str(ROOT/"Examples/试洗样例.txt"), str(second)]) as source:
@@ -174,11 +174,18 @@ def main():
                 probe("click",*probe("point",app,"category-email").split())
                 wait(lambda: visible("清洗 4 类信息", "Redact selected categories (4)"))
                 assert not results(), "Browser received a file before the wash"
+                suffix = "(Sanitized)" if "Redact selected categories (4)" in probe("ax", app) else "（脱敏版）"
                 probe("click",*probe("point",app,"wash-selection").split())
                 wait(lambda: visible("副本已就绪", "Copies are ready"))
                 probe("click", *probe("point", app, "toggle-process").split())
                 wait(lambda: visible("副本已通过回读校验", "Copy verified from disk"))
-                assert "additional.v2-（脱敏版）.MD" in probe("ax", app)
+                assert f"additional.v2{suffix}.MD" in probe("ax", app)
+                probe("press", app, "compare-files")
+                wait(lambda: "change-count" in probe("ax", app))
+                comparison = probe("ax", app)
+                assert "compare-picker" in comparison and "lin.xiaohe@example.test" in comparison
+                probe("press", app, "close-comparison")
+                wait(lambda: "change-count" not in probe("ax", app))
                 panel = windows(app)[0]
                 drag_label = "拖出 2 个副本" if "拖出 2 个副本" in probe("ax", app) else "Drag out copies (2)"
                 start = tuple(map(int,probe("point",app,drag_label).split()))
@@ -195,7 +202,7 @@ def main():
                     files = results()
                     return files if len(files) == 2 else None
                 received = dict(wait(both))
-                assert set(received) == {"试洗样例-（脱敏版）.txt","additional.v2-（脱敏版）.MD"}
+                assert set(received) == {f"试洗样例{suffix}.txt", f"additional.v2{suffix}.MD"}
                 joined = "".join(received.values())
                 for secret in ("林小禾","13800001234","lin.xiaohe","示例路","team@example.test"):
                     assert secret not in joined

@@ -71,6 +71,7 @@ class Document:
         self.surface = "".join(self.parts)
         if len(self.surface) > MAX_CHARS and not verifying:
             raise Problem("单文件上限为 16 万个字符，请分段后检查。")
+        self.comparison_text = "\n\n".join(pages) if kind == "pdf" else text
         self.ends = [s.start + len(s.text) for s in self.slots]
 
     def literal(self, text):

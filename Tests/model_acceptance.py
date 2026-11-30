@@ -9,8 +9,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "dist/Laundry.app/Contents"
+APP = Path(os.environ.get("LAUNDRY_TEST_APP", ROOT / "dist/Laundry.app")) / "Contents"
 RES = APP / "Resources"
+AI = Path(os.environ.get("LAUNDRY_TEST_AI", RES))
 ALL = ["person", "email", "phone", "address", "credential", "identity", "account"]
 CASES = [
     ("brief.txt", "请联系顾南桥讨论周五的设计稿。顾南桥负责确认按钮颜色。", ["顾南桥"], ["按钮颜色"]),
@@ -22,6 +23,13 @@ CASES = [
     ("secret.md", "Build instructions\napi_key: sk-fixture-ABCDEFGH12345\nKeep the debug setting disabled.", ["sk-fixture-ABCDEFGH12345"], ["debug setting"]),
     ("accounts.txt", "测试账号：EXAMPLE_72\n银行卡：4111 1111 1111 1111\n请保留本句。", ["EXAMPLE_72","4111 1111 1111 1111"], ["请保留本句"]),
 ]
+
+def comparison_text(file):
+    if file.suffix == ".pdf":
+        pages = subprocess.check_output([str(APP/"MacOS/Laundry"), "--pdf", "verify"], input=file.read_bytes())
+        return "\n\n".join(json.loads(pages))
+    return file.read_bytes().decode("utf-8")
+
 
 def main():
     with tempfile.TemporaryDirectory() as folder:
@@ -39,11 +47,11 @@ def main():
             return [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
         initial = hashes()
         env = dict(HOME=str(d), PATH="/usr/bin:/bin", HF_HUB_OFFLINE="1",
-                   LAUNDRY_MODEL=str(RES/"Model"), LAUNDRY_OUTPUT=str(d/"out"),
+                   LAUNDRY_MODEL=str(AI/"Model"), LAUNDRY_OUTPUT=str(d/"out"),
                    LAUNDRY_PDF_TOOL=str(APP/"MacOS/Laundry"))
         started = time.monotonic()
-        run = subprocess.run([str(RES/"Runtime/bin/python3.13"), "-s", "-B", str(RES/"Engine/worker.py")], env=env,
-            input=json.dumps({"paths": [str(p) for p in paths]}) + "\n" + json.dumps({"selected": ALL,"method":"replace"}) + "\n",
+        run = subprocess.run([str(AI/"Runtime/bin/python3.13"), "-s", "-B", str(RES/"Engine/worker.py")], env=env,
+            input=json.dumps({"paths": [str(p) for p in paths], "includeComparison": True}) + "\n" + json.dumps({"selected": ALL, "method": "replace", "language": "en"}) + "\n",
             text=True, capture_output=True, timeout=180)
         events = [json.loads(x) for x in run.stdout.splitlines() if x.startswith("{")]
         if not events or events[-1]["type"] != "ready":
@@ -51,12 +59,12 @@ def main():
         for stage in ("reading", "parsed", "scanning", "detected", "matched", "verified"):
             assert [e["index"] for e in events if e.get("stage") == stage] == list(range(1, len(CASES)+1))
         leaks, lost = [], []
-        for output, (name, _, secrets, keep) in zip(events[-1]["files"], CASES, strict=True):
+        for output, comparison, (name, _, secrets, keep) in zip(
+                events[-1]["files"], events[-1]["comparisons"], CASES, strict=True):
             path = Path(output)
-            assert path.name == Path(name).stem + "-（脱敏版）" + Path(name).suffix
-            content = path.read_text() if path.suffix != ".pdf" else subprocess.check_output(
-                [str(APP/"MacOS/Laundry"), "--pdf", "extract"], input=path.read_bytes()).decode()
-            if path.suffix == ".pdf": content = "".join(json.loads(content))
+            assert path.name == Path(name).stem + "(Sanitized)" + Path(name).suffix
+            content = comparison_text(path)
+            assert comparison == {"before": comparison_text(d/name), "after": content}
             if path.suffix == ".json": content = str(json.loads(content))
             print(name, content[:350])
             leaks.extend((name, value) for value in secrets if value in content)

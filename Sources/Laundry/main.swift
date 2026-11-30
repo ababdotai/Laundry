@@ -15,12 +15,15 @@ final class WashPanel: NSPanel {
 
 final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     let state = Session()
+    let aiSetup = AISetup()
+    let updates = AppUpdates()
     let monitor = DragMonitor()
     var status: NSStatusItem!
     var panel: WashPanel!
     var host: NSHostingView<PanelView>!
+    private var comparisonWindow: NSWindow?
     let preferences = NSPopover()
-    private let modelGuideKey = "hasSeenBundledModelGuide"
+    private let modelGuideKey = AIManifest.current == nil ? "hasSeenBundledModelGuide" : "hasSeenAIComponentGuide"
     private var needsModelGuide: Bool { !UserDefaults.standard.bool(forKey: modelGuideKey) }
     private var popoverMonitors: [Any] = []
     var manual = false
@@ -46,6 +49,9 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         NotificationCenter.default.addObserver(self, selector: #selector(systemLocaleChanged),
             name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         state.showPanel = { [weak self] in self?.show(nearPointer: false) }
+        state.showAISetup = { [weak self] in self?.showSettings() }
+        state.openComparison = { [weak self] in self?.showComparison() }
+        state.closeComparison = { [weak self] in self?.comparisonWindow?.close() }
         state.closePanel = { [weak self] in self?.dismiss() }
         state.onResize = { [weak self] in DispatchQueue.main.async { self?.resize() } }
         state.onInternalDrag = { [weak self] active in self?.monitor.internalDrag = active }
@@ -81,6 +87,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         let name = state.appName
         status.button?.setAccessibilityLabel(name)
         status.button?.toolTip = name + state.tr(" · 用本机 AI 查找文件中的隐私信息", " · Find private details with on-device AI")
+        comparisonWindow?.title = state.tr("脱敏前后对比", "Redaction comparison")
         panel?.title = name
         let commands = NSMenu(title: name)
         commands.addItem(withTitle: state.tr("设置…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",").target = self
@@ -199,6 +206,36 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         DispatchQueue.main.async { [weak self] in self?.resize() }
     }
 
+    private func showComparison() {
+        guard state.phase == .ready, !state.comparisons.isEmpty else { return }
+        if let comparisonWindow { comparisonWindow.makeKeyAndOrderFront(nil); return }
+        let screen = panel.screen ?? NSScreen.main
+        let size = screen?.visibleFrame.size ?? CGSize(width: 940, height: 620)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(size.width, 940), height: min(size.height, 620)),
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        window.minSize = NSSize(width: min(size.width, 560), height: min(size.height, 320))
+        window.title = state.tr("脱敏前后对比", "Redaction comparison")
+        window.contentView = NSHostingView(rootView: ComparisonView(session: state, names: state.inputNames, texts: state.comparisons,
+            close: { [weak window] in window?.close() }))
+        window.delegate = self
+        comparisonWindow = window
+        if let frame = screen?.visibleFrame {
+            window.setFrameOrigin(NSPoint(x: frame.midX - window.frame.width / 2, y: frame.midY - window.frame.height / 2))
+        }
+        panel.level = .normal
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === comparisonWindow else { return }
+        comparisonWindow = nil
+        panel.level = .floating
+        if state.phase == .ready { panel.makeKeyAndOrderFront(nil) }
+    }
+
     @objc func openPanel() { preferences.performClose(nil); manual = true; show(nearPointer: false); panel.makeKey() }
     @objc func demo() {
         preferences.performClose(nil)
@@ -217,9 +254,11 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         guard !preferences.isShown, let button = status.button else { return }
         let available = button.window?.screen?.visibleFrame.height ?? 600
         let height = min(545, available - 18)
-        let installed = BundledModel.isInstalled()
-        let view = PreferencesView(session: state, height: height, modelInstalled: installed,
+        aiSetup.refresh()
+        let installed = aiSetup.installed
+        let view = PreferencesView(session: state, height: height, setup: aiSetup, updates: updates,
             showsModel: needsModelGuide || !installed,
+            importComponents: { [weak self] in self?.chooseComponents() },
             openPanel: { [weak self] in self?.openPanel() }, demo: { [weak self] in self?.demo() },
             addTarget: { [weak self] in self?.chooseTarget() }, quit: { [weak self] in self?.quit() })
         preferences.contentViewController = NSHostingController(rootView: view)
@@ -227,6 +266,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         NSApp.activate(ignoringOtherApps: true)
         preferences.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         preferences.contentViewController?.view.window?.title = state.settingsTitle
+        Task { await updates.check() }
     }
 
     func popoverWillShow(_ notification: Notification) {
@@ -263,6 +303,20 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         preferences.performClose(nil)
     }
 
+    private func chooseComponents() {
+        preferences.performClose(nil)
+        let picker = NSOpenPanel()
+        picker.title = state.tr("选择 Laundry-AI.laundryai 组件文件夹", "Choose the Laundry-AI.laundryai component folder")
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.treatsFilePackagesAsDirectories = true
+        picker.begin { [weak self] response in
+            guard let self else { return }
+            if response == .OK, let folder = picker.url { self.aiSetup.start(folder: folder) }
+            self.showSettings()
+        }
+    }
+
     private func chooseTarget() {
         preferences.performClose(nil)
         let picker = NSOpenPanel()
@@ -288,6 +342,9 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         awaySince = nil
     }
     @objc func quit() { state.reset(); NSApp.terminate(nil) }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        aiSetup.stopBeforeQuitting { sender.reply(toApplicationShouldTerminate: true) } ? .terminateLater : .terminateNow
+    }
     func applicationWillTerminate(_ notification: Notification) { state.reset() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if needsModelGuide { showSettings() }

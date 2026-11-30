@@ -5,8 +5,10 @@ struct PreferencesView: View {
     static let width: CGFloat = 382
     @ObservedObject var session: Session
     let height: CGFloat
-    let modelInstalled: Bool
+    @ObservedObject var setup: AISetup
+    let updates: AppUpdates
     @State var showsModel: Bool
+    let importComponents: () -> Void
     let openPanel: () -> Void
     let demo: () -> Void
     let addTarget: () -> Void
@@ -32,12 +34,20 @@ struct PreferencesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Drum(cycle: session.drumCycle, hovering: false, size: 38)
+                SettingsLogo().frame(width: 42, height: 42).clipped().accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.appName).font(.title3.weight(.semibold))
+                    HStack(spacing: 6) {
+                        Text(session.appName).font(.title3.weight(.semibold))
+                        Text(updates.installed == "dev" ? "dev" : "v" + updates.installed)
+                            .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(.quaternary.opacity(0.5), in: Capsule())
+                            .accessibilityIdentifier("app-version")
+                    }
                     Text(statusText).font(.callout).foregroundStyle(.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 0)
+                AppUpdateButton(updates: updates, tr: tr)
             }
             .padding(.horizontal, 17).padding(.top, 14).padding(.bottom, 10)
             ScrollView {
@@ -87,7 +97,7 @@ struct PreferencesView: View {
                 Button(tr("打开浮窗", "Open window"), action: openPanel).buttonStyle(.glassProminent)
                     .accessibilityIdentifier("open-wash-panel")
                 Button(tr("试洗示例文件", "Try a sample file"), action: demo).buttonStyle(.glass)
-                    .disabled(!modelInstalled)
+                    .disabled(!setup.installed)
                     .accessibilityIdentifier("demo")
                 Spacer()
                 Button(tr("退出", "Quit"), action: quit).buttonStyle(.borderless)
@@ -117,20 +127,58 @@ struct PreferencesView: View {
     }
 
     private var modelCard: some View {
-        disclosureCard(.model, title: tr("本机 AI 模型", "On-device AI model"), symbol: "cpu",
-                       status: modelInstalled ? tr("已内置", "Included") : tr("文件不完整", "Files missing"),
-                       statusSymbol: modelInstalled ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                       statusColor: modelInstalled ? .secondary : .orange, expanded: $showsModel) {
-            VStack(alignment: .leading, spacing: 5) {
+        let sidecar = setup.manifest != nil
+        let status: String
+        if setup.installed { status = sidecar ? tr("已安装", "Installed") : tr("已内置", "Included") }
+        else if setup.busy { status = tr("正在安装", "Installing") }
+        else { status = tr("待安装", "Setup needed") }
+        return disclosureCard(.model, title: tr("本机 AI 模型", "On-device AI model"), symbol: "cpu",
+                       status: status, statusSymbol: setup.installed ? "checkmark.circle.fill" : "arrow.down.circle",
+                       expanded: $showsModel) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text(BundledModel.name).font(.callout.weight(.medium))
-                Text(modelInstalled
-                     ? tr("模型随应用安装，文件只在本机处理，无需下载模型或填写 API 密钥。点击下方「试洗示例文件」体验第一次清洗。",
-                          "The model is included. Files stay on this Mac. No download or API key is needed. Choose “Try a sample file” below for your first wash.")
-                     : tr("请重新安装完整的文件洗衣机应用，再打开这里检查模型状态。",
-                          "Reinstall the complete Laundry app, then reopen this panel to check the model."))
-                    .font(.callout).foregroundStyle(.secondary)
+                if setup.installed {
+                    Text(tr("已可离线使用。点击下方「试洗示例文件」体验第一次清洗。",
+                            "Ready to work offline. Choose “Try a sample file” below for your first wash."))
+                } else if let manifest = setup.manifest {
+                    let size = ByteCountFormatter.string(fromByteCount: manifest.size, countStyle: .decimal)
+                    Text(tr("首次启用会安装推理引擎和模型（约 \(size)）。之后文件只在本机处理。",
+                            "Install the engine and model once (about \(size)). Your files are processed on this Mac."))
+                    if setup.busy {
+                        ProgressView(value: setup.fraction)
+                        HStack {
+                            Text(setup.fraction, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                            Button(tr("暂停", "Pause")) { setup.pause() }
+                        }
+                    } else {
+                        if let message = setupMessage { Text(message).foregroundStyle(.primary) }
+                        HStack {
+                            if setup.nearby != nil || manifest.baseURL != nil {
+                                Button(setup.nearby != nil ? tr("从本地安装", "Install from disk") : tr("下载并启用 AI", "Download and enable AI")) {
+                                    setup.start(folder: setup.nearby)
+                                }.buttonStyle(.borderedProminent).accessibilityIdentifier("install-ai")
+                            }
+                            Button(tr("选择组件包…", "Choose offline pack…"), action: importComponents)
+                                .accessibilityIdentifier("import-ai")
+                        }
+                    }
+                } else { Text(tr("请重新安装完整的应用。", "Reinstall the complete app.")) }
             }
+            .font(.callout).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var setupMessage: String? {
+        if let systemError = setup.systemError { return systemError }
+        switch setup.error {
+        case .integrity: return tr("文件校验失败。请重试下载或重新获取组件包。", "Verification failed. Retry the download or obtain a fresh offline pack.")
+        case .source: return tr("请选择此版本的 Laundry-AI.laundryai 文件夹。", "Choose the Laundry-AI.laundryai folder for this version.")
+        case .transfer: return tr("下载中断。检查网络后再点下载即可续传。", "Download interrupted. Check your connection and click download to resume.")
+        case .unpack: return tr("组件解包失败。请检查可用空间并重试。", "Could not unpack components. Check available disk space and retry.")
+        case .busy: return tr("另一个安装进程正在运行。", "Another installation is in progress.")
+        case .cancelled: return tr("已暂停，下载进度已保留。", "Paused. Downloaded data is saved.")
+        case nil: return nil
         }
     }
 

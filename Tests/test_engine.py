@@ -56,19 +56,20 @@ class EngineTests(unittest.TestCase):
         docs = [Review(Document("txt", b"abc@example.test"), NoSpans(), "sample.txt") for _ in range(3)]
         out = [Path(s) for s in publish(docs, {"email"}, "replace", self.root)]
         self.assertEqual(len(set(out)), 3)
-        self.assertEqual({p.name for p in out}, {"sample-（脱敏版）.txt"})
+        self.assertEqual({p.name for p in out}, {"sample（脱敏版）.txt"})
         self.assertEqual(len({p.read_bytes() for p in out}), 1)
         self.assertEqual(stat.S_IMODE(out[0].stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(out[0].parent.stat().st_mode), 0o700)
 
     def test_output_names_preserve_unicode_dotfiles_extension_and_batch(self):
-        names = [".原稿.v1.MARKDOWN", "甲/合同.MD", "乙/合同.MD", "resume-（脱敏版）.txt"]
+        names = [".原稿.v1.MARKDOWN", "甲/合同.MD", "乙/合同.MD", "team-report.txt"]
         reviews = [Review(Document("md", str(i).encode()), NoSpans(), name) for i, name in enumerate(names)]
-        copies = [Path(p) for p in publish(reviews, set(), "replace", self.root)]
-        self.assertEqual([p.name for p in copies],
-                         [".原稿.v1-（脱敏版）.MARKDOWN", "合同-（脱敏版）.MD", "合同-（脱敏版）.MD",
-                          "resume-（脱敏版）-（脱敏版）.txt"])
-        self.assertEqual([p.read_text() for p in copies], ["0", "1", "2", "3"])
+        for language, suffix in [("zh", "（脱敏版）"), ("en", "(Sanitized)")]:
+            with self.subTest(language=language):
+                copies = [Path(p) for p in publish(reviews, set(), "replace", self.root, language=language)]
+                self.assertEqual([p.name for p in copies], [f".原稿.v1{suffix}.MARKDOWN", f"合同{suffix}.MD",
+                                                            f"合同{suffix}.MD", f"team-report{suffix}.txt"])
+                self.assertEqual([p.read_text() for p in copies], ["0", "1", "2", "3"])
 
     def test_overlong_copy_name_rolls_back_batch(self):
         reviews = [Review(Document("txt", b"ok"), NoSpans(), name) for name in ("first.txt", "a"*251 + ".txt")]
@@ -132,8 +133,10 @@ class EngineTests(unittest.TestCase):
         src.write_bytes(b"a@b.test")
         review = Review(Document(*read_snapshot(src)), NoSpans(), src.name)
         src.write_bytes(b"new unreviewed contents")
-        [url] = publish([review], {"email"}, "replace", self.root)
-        self.assertEqual(Path(url).name, "person-a@b.test-（脱敏版）.txt")
+        comparisons = []
+        [url] = publish([review], {"email"}, "replace", self.root, comparisons=comparisons)
+        self.assertEqual(comparisons, [{"before": "a@b.test", "after": "[EMAIL_1]"}])
+        self.assertEqual(Path(url).name, "person-a@b.test（脱敏版）.txt")
         self.assertEqual(Path(url).read_bytes(), b"[EMAIL_1]")
         self.assertEqual(src.read_bytes(), b"new unreviewed contents")
 

@@ -1,17 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p .setup .local dist
-if [[ ! -x .venv/bin/python ]]; then
-    uv venv --python 3.13 --managed-python .venv
-fi
-uv pip sync --python .venv/bin/python Scripts/requirements.lock
-if [[ ! -f .local/Model/.complete ]]; then
-    .venv/bin/python Scripts/fetch-model.py
-    mkdir -p .local/Model
-    .venv/bin/python ThirdParty/Decider/convert.py .setup/flash .local/Model --bits 4 --keep in_proj_a,in_proj_b
-    touch .local/Model/.complete
-fi
+source Scripts/prepare-build.sh
 swift build -c release
 app="dist/Laundry.app/Contents"
 res="$app/Resources"
@@ -22,7 +12,7 @@ cp .build/release/Laundry "$app/MacOS/Laundry"
 swift Scripts/icon.swift .setup/Laundry.iconset
 iconutil -c icns .setup/Laundry.iconset -o "$res/Laundry.icns"
 rsync -a --exclude __pycache__ Engine ThirdParty "$res/"
-cp Examples/试洗样例.txt "$res/"
+cp Examples/试洗样例.txt screenshots/wash-cycle.gif "$res/"
 base=$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')
 site=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 mkdir -p "$res/Runtime"

@@ -24,6 +24,7 @@ struct EngineEvent: Decodable {
     var samples: [String: [String]]?
     var uncertain: [String]?
     var files: [String]?
+    var comparisons: [ComparisonText]?
 }
 
 final class EngineJob {
@@ -46,31 +47,33 @@ final class EngineJob {
 
     func start(paths: [URL], event: @escaping (EngineEvent) -> Void, ended: @escaping () -> Void) throws {
         guard let root = Bundle.main.resourceURL, let exe = Bundle.main.executableURL,
-              let model = BundledModel.directory else { throw CocoaError(.fileNoSuchFile) }
-        process.executableURL = root.appendingPathComponent("Runtime/bin/python3.13")
+              let components = BundledModel.componentRoot else { throw CocoaError(.fileNoSuchFile) }
+        process.executableURL = components.appendingPathComponent("Runtime/bin/python3.13")
         process.arguments = ["-s", "-B", "-u", root.appendingPathComponent("Engine/worker.py").path]
         process.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8",
                                "TMPDIR": NSTemporaryDirectory(), "PYTHONNOUSERSITE": "1",
-                               "LAUNDRY_MODEL": model.path, "LAUNDRY_PDF_TOOL": exe.path,
+                               "LAUNDRY_MODEL": components.appendingPathComponent("Model").path, "LAUNDRY_PDF_TOOL": exe.path,
                                "LAUNDRY_OUTPUT": Self.outputRoot.path]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         try process.run()
-        try send(["paths": paths.map(\.path)])
+        try send(["paths": paths.map(\.path), "includeComparison": true])
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             var pending = Data()
             while true {
                 let bytes = output.fileHandleForReading.availableData
                 if bytes.isEmpty { break }
-                pending.append(bytes)
-                while let end = pending.firstIndex(of: 10) {
-                    let line = pending[..<end]
-                    if let update = try? JSONDecoder().decode(EngineEvent.self, from: line) {
+                var start = bytes.startIndex
+                while let end = bytes[start...].firstIndex(of: 10) {
+                    pending.append(bytes[start..<end])
+                    if let update = try? JSONDecoder().decode(EngineEvent.self, from: pending) {
                         DispatchQueue.main.async { event(update) }
                     }
-                    pending.removeSubrange(...end)
+                    pending.removeAll(keepingCapacity: true)
+                    start = bytes.index(after: end)
                 }
+                pending.append(bytes[start...])
             }
             DispatchQueue.main.async { ended() }
         }
@@ -143,6 +146,10 @@ final class Session: ObservableObject {
     var onResize: (() -> Void)?
     var showPanel: (() -> Void)?
     var closePanel: (() -> Void)?
+    private(set) var comparisons = [ComparisonText]()
+    var openComparison: (() -> Void)?
+    var closeComparison: (() -> Void)?
+    var showAISetup: (() -> Void)?
     var onInternalDrag: ((Bool) -> Void)?
     var onDelivered: (() -> Void)?
     private var job: EngineJob?
@@ -157,6 +164,8 @@ final class Session: ObservableObject {
         job = nil
         isDropTarget = false
         phase = .idle
+        closeComparison?()
+        comparisons = []
         files = []
         counts = [:]
         samples = [:]
@@ -177,7 +186,10 @@ final class Session: ObservableObject {
         record(EngineEvent(type: "start"))
         showPanel?()
         guard BundledModel.isInstalled() else {
-            fail("应用内的模型文件不完整，请重新安装完整的应用。")
+            if AIManifest.current != nil {
+                fail("请先在设置中启用本机 AI，再重新拖入文件。")
+                showAISetup?()
+            } else { fail("应用内的模型文件不完整，请重新安装完整的应用。") }
             return
         }
         let current = generation
@@ -225,6 +237,9 @@ final class Session: ObservableObject {
             deadline?.invalidate()
             files = (update.files ?? []).map { URL(fileURLWithPath: $0) }
             guard !files.isEmpty else { fail("未能生成副本。"); return }
+            if let texts = update.comparisons, texts.count == files.count, files.count == inputNames.count {
+                comparisons = texts
+            }
             if remember { automatic.formUnion(selected) }
             record(EngineEvent(type: "ready"))
             phase = .ready
@@ -240,7 +255,7 @@ final class Session: ObservableObject {
         phase = .washing
         onResize?()
         scheduleDeadline()
-        do { try job?.send(["selected": Array(selected), "method": method]) }
+        do { try job?.send(["selected": Array(selected), "method": method, "language": chinese ? "zh" : "en"]) }
         catch { fail("清洗请求未完成，请重试。") }
     }
 

@@ -107,19 +107,20 @@ def normalized(text):
     return "".join(unicodedata.normalize("NFKC", text).split())
 
 
-def publish(reviews, selected, method, root, verified=None):
+def publish(reviews, selected, method, root, verified=None, comparisons=None, *, language="zh"):
     if method not in {"replace", "remove"} or selected - FIELDS.keys():
         raise Problem("清洗设置无效。")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".pending-", dir=root))
     files, tokens = [], {}
+    suffix = "(Sanitized)" if language == "en" else "（脱敏版）"
     try:
         for n, review in enumerate(reviews, 1):
             doc = review.doc
             expected, secrets = review.transform(selected, method, tokens)
             data = doc.render(expected)
             source = Path(review.source_name)
-            name = source.stem + "-（脱敏版）" + source.suffix
+            name = source.stem + suffix + source.suffix
             out = stage / name
             try:
                 try:
@@ -151,6 +152,8 @@ def publish(reviews, selected, method, root, verified=None):
                     raise Problem("复核发现所选内容仍在副本中。请检查原文中的重复项或调整处理方式。")
             if doc.kind == "csv" and [len(row) for row in checked.layout] != [len(row) for row in doc.layout]:
                 raise Problem("副本的 CSV 列结构发生变化。")
+            if comparisons is not None:
+                comparisons.append(dict(before=doc.comparison_text, after=checked.comparison_text))
             files.append(out.relative_to(stage))
             if verified:
                 verified(n, name)
@@ -210,9 +213,11 @@ def run():
     if not line:
         return
     wash = json.loads(line)
+    comparisons = [] if req.get("includeComparison") is True else None
     result = publish(reviews, set(wash["selected"]), wash["method"], Path(os.environ["LAUNDRY_OUTPUT"]),
+                     comparisons=comparisons, language=wash.get("language", "zh"),
                      verified=lambda n, name: emit("progress", stage="verified", index=n, outputName=name))
-    emit("ready", files=result)
+    emit("ready", files=result, **({"comparisons": comparisons} if comparisons is not None else {}))
 
 
 if __name__ == "__main__":

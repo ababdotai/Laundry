@@ -2,7 +2,12 @@ import Foundation
 
 enum BundledModel {
     static let name = "Decider Flash v1.3 · MLX 4-bit"
-    static let directory = Bundle.main.resourceURL?.appendingPathComponent("Model", isDirectory: true)
+    static var componentRoot: URL? {
+        guard let manifest = AIManifest.current else { return Bundle.main.resourceURL }
+        let installer = AIInstaller(manifest: manifest, library: AIInstaller.library)
+        return installer.ready ? installer.destination : nil
+    }
+    static var directory: URL? { componentRoot?.appendingPathComponent("Model", isDirectory: true) }
 
     // Components of the pinned conversion shipped by build-app.sh. Check metadata
     // only so opening settings doesn't read the weights or start an inference job.

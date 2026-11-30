@@ -273,9 +273,17 @@ struct PanelView: View {
             .overlay(DragSurface(session: s))
             .onHover { hoveringCopy = $0 }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hoveringCopy)
-            Button { NSWorkspace.shared.activateFileViewerSelecting(s.files) } label: {
-                Label(tr("在 Finder 中查看", "Show in Finder"), systemImage: "folder")
-            }.buttonStyle(.plain).foregroundStyle(ink).font(.caption)
+            HStack(spacing: 16) {
+                if !s.comparisons.isEmpty {
+                    Button { s.openComparison?() } label: {
+                        Label(tr("对比原文", "Compare files"), systemImage: "rectangle.split.2x1")
+                    }
+                    .accessibilityIdentifier("compare-files")
+                }
+                Button { NSWorkspace.shared.activateFileViewerSelecting(s.files) } label: {
+                    Label(tr("在 Finder 中查看", "Show in Finder"), systemImage: "folder")
+                }
+            }.buttonStyle(.plain).foregroundStyle(ink).font(.callout)
         }
     }
 

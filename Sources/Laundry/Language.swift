@@ -70,6 +70,7 @@ extension Session {
         "一批文件的文字总量超过 25 万字符，请分批检查。": "The batch exceeds 250,000 characters. Check fewer files at once.",
         "本地引擎提前退出，请重试。": "The local engine exited early. Try again.",
         "本地引擎无法启动，请重新打开完整的应用。": "The engine could not start. Open the complete Laundry.app bundle.",
+        "请先在设置中启用本机 AI，再重新拖入文件。": "Enable on-device AI in Settings, then drop your files again.",
         "应用内的模型文件不完整，请重新安装完整的应用。": "Model files are missing or unreadable. Reinstall the complete Laundry app.",
         "本次处理超时。请缩小文件后重试。": "Processing timed out. Try a smaller file.",
         "未能生成副本。": "No copies were generated.",
