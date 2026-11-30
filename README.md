@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="#build-from-source"><strong>Build Laundry</strong></a> ·
-  <a href="Examples/试洗样例.txt">Sample file</a> ·
+  <a href="Examples/Sample%20Brief.txt">Sample file</a> ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 

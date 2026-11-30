@@ -56,55 +56,25 @@ struct ActivityEntry: Identifiable {
 
 struct ActivityView: View {
     @ObservedObject var s: Session
-    @State private var followsLatest = true
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(s.tr("处理详情", "Processing details"), systemImage: "list.bullet.rectangle")
                 .font(.title3.weight(.semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(WindowDragArea(hint: s.tr("拖动浮窗", "Drag to move the window")).accessibilityHidden(true))
-            Divider()
+                .padding(.trailing, 15)
+            Divider().padding(.trailing, 15)
             if s.activity.isEmpty {
                 ContentUnavailableView(s.tr("等待文件", "Waiting for files"), systemImage: "tray",
                     description: Text(s.tr("放入文件后，可在这里查看每个文件的 AI 定位数、规则命中数和副本校验结果。",
                                            "Drop files to see AI and rule match counts for each file and how its copy was verified.")))
+                    .padding(.trailing, 15)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            ForEach(s.activity) { entry in
-                                let row = entry.presentation(in: s)
-                                HStack(alignment: .top, spacing: 10) {
-                                    Image(systemName: row.symbol)
-                                        .foregroundStyle(entry.event.type == "error" ? Color.orange : Color.teal)
-                                        .frame(width: 19, height: 17)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(alignment: .firstTextBaseline) {
-                                            Text(row.title).font(.callout.weight(.semibold))
-                                            Spacer(minLength: 4)
-                                            Text("+\(entry.elapsed, specifier: "%.1f") s")
-                                                .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                                        }
-                                        Text(row.detail).font(.caption).foregroundStyle(.secondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }.id(entry.id)
-                            }
-                        }.padding(.vertical, 2).padding(.trailing, 5)
-                    }
-                    .onScrollPhaseChange { _, phase, context in
-                        if phase == .interacting { followsLatest = false }
-                        if phase == .idle {
-                            followsLatest = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 12
-                        }
-                    }
-                    .onChange(of: s.activity.last?.id, initial: true) { _, id in
-                        if followsLatest, let id { proxy.scrollTo(id, anchor: .bottom) }
-                    }
-                }
+                ActivityTimeline(session: s)
             }
         }
-        .padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(EdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 3))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(.primary.opacity(0.035))
     }
 }

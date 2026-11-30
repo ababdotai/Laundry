@@ -240,7 +240,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
     @objc func demo() {
         preferences.performClose(nil)
         if state.phase == .idle || state.phase == .failed || state.phase == .ready,
-           let url = Bundle.main.url(forResource: "试洗样例", withExtension: "txt") {
+           let url = Bundle.main.url(forResource: state.tr("试洗样例", "Sample Brief"), withExtension: "txt") {
             manual = true
             state.scan([url])
         } else { openPanel() }

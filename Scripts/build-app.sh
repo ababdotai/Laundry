@@ -12,7 +12,7 @@ cp .build/release/Laundry "$app/MacOS/Laundry"
 swift Scripts/icon.swift .setup/Laundry.iconset
 iconutil -c icns .setup/Laundry.iconset -o "$res/Laundry.icns"
 rsync -a --exclude __pycache__ Engine ThirdParty "$res/"
-cp Examples/试洗样例.txt screenshots/wash-cycle.gif "$res/"
+cp Examples/试洗样例.txt "Examples/Sample Brief.txt" screenshots/wash-cycle.gif "$res/"
 base=$(.venv/bin/python -c 'import sys; print(sys.base_prefix)')
 site=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 mkdir -p "$res/Runtime"
