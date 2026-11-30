@@ -105,7 +105,7 @@ final class Session: ObservableObject {
     @Published var inputNames = [String]()
     @Published var remember = false
     @Published var detail = false
-    @Published var detailSize = CGSize(width: 744, height: 510)
+    @Published var availablePanelHeight: CGFloat = 800
     @Published var expanded = false { didSet { onResize?() } }
     @Published var activity = [ActivityEntry]()
     private static var savedLanguage: AppLanguage {

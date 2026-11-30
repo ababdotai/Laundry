@@ -13,7 +13,7 @@ final class WashPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     let state = Session()
     let monitor = DragMonitor()
     var status: NSStatusItem!
@@ -24,7 +24,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var needsModelGuide: Bool { !UserDefaults.standard.bool(forKey: modelGuideKey) }
     private var popoverMonitors: [Any] = []
     var manual = false
-    private var compactOffset: CGPoint?
+    private var compactTopOffset: CGFloat = 0
     var hoverSince: TimeInterval?
     var awaySince: TimeInterval?
     var pruneTimer: Timer?
@@ -96,6 +96,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard panel == nil else { return }
         panel = WashPanel(contentRect: NSRect(x: 0, y: 0, width: PanelView.width, height: 120),
                           styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.delegate = self
         panel.title = state.appName
         panel.isMovable = true
         panel.isFloatingPanel = true
@@ -151,31 +152,33 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func resize() {
         guard panel?.isVisible == true else { return }
-        host.layoutSubtreeIfNeeded()
         panel.acceptsKeyboard = manual || state.phase != .idle
         let before = panel.frame
         let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? before
         let size = panelSize(in: visible)
-        let offset = state.expanded ? .zero : compactOffset ?? CGPoint.zero
-        let origin = CGPoint(x: before.minX + offset.x, y: before.maxY + offset.y - size.height)
-        let frame = fit(NSRect(origin: origin, size: size), in: visible)
-        if state.expanded && compactOffset == nil {
-            // Undo only the shift needed to fit the larger panel on this display.
-            compactOffset = CGPoint(x: before.minX - frame.minX, y: before.maxY - frame.maxY)
-        } else if !state.expanded {
-            compactOffset = nil
-        }
-        panel.setFrame(frame, display: true)
+        // Hold the original top edge unless the drawer would extend below the display.
+        let top = before.maxY + compactTopOffset
+        let y = max(visible.minY, min(top - size.height, visible.maxY - size.height))
+        let frame = NSRect(origin: CGPoint(x: before.minX, y: y), size: size)
+        compactTopOffset = state.expanded ? top - frame.maxY : 0
+        if before != frame { panel.setFrame(frame, display: true) }
         panel.invalidateShadow()
     }
 
     func panelSize(in visible: NSRect) -> CGSize {
-        if state.expanded {
-            let size = CGSize(width: min(744, visible.width), height: min(510, visible.height))
-            if state.detailSize != size { state.detailSize = size }
-            return size
+        if state.availablePanelHeight != visible.height { state.availablePanelHeight = visible.height }
+        host.layoutSubtreeIfNeeded()
+        return CGSize(width: PanelView.width, height: min(visible.height, ceil(host.fittingSize.height)))
+    }
+
+    func windowWillMove(_ notification: Notification) {
+        if notification.object as? NSWindow === panel { compactTopOffset = 0 }
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === panel {
+            DispatchQueue.main.async { [weak self] in self?.resize() }
         }
-        return CGSize(width: PanelView.width, height: ceil(host.fittingSize.height))
     }
 
     func show(nearPointer: Bool) {
@@ -279,7 +282,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.expanded = false
         state.reset()
         manual = false
-        compactOffset = nil
+        compactTopOffset = 0
         panel?.orderOut(nil)
         hoverSince = nil
         awaySince = nil

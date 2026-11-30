@@ -55,37 +55,26 @@ struct PanelView: View {
         }
     }
 
+    private var activityHeight: CGFloat {
+        min(s.activity.isEmpty ? 154 : 266, s.availablePanelHeight * 0.4)
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                header
-                if s.expanded {
-                    ScrollView { workflow.frame(maxWidth: .infinity, alignment: .leading) }
-                } else {
-                    workflow
-                }
-                Button {
-                    s.expanded.toggle()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: s.expanded ? "sidebar.trailing" : "list.bullet.rectangle")
-                        Text(s.expanded ? tr("收起详情", "Hide details") : tr("展开详情", "Show details"))
-                        Spacer()
-                        Image(systemName: s.expanded ? "chevron.left" : "chevron.right").font(.caption2)
-                    }
-                    .frame(minHeight: 22).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).font(.callout).foregroundStyle(ink)
-                .accessibilityIdentifier("toggle-process")
+        VStack(spacing: 0) {
+            let summaryLimit = s.availablePanelHeight - (s.expanded ? activityHeight + 1 : 0)
+            ViewThatFits(in: .vertical) {
+                summary.fixedSize(horizontal: false, vertical: true)
+                ScrollView { summary }.frame(height: summaryLimit)
             }
-            .padding(18)
-            .frame(width: Self.width, alignment: .leading)
-            .frame(maxHeight: s.expanded ? .infinity : nil, alignment: .top)
+            .frame(maxHeight: summaryLimit, alignment: .top)
             .overlay(alignment: .topTrailing) { closeButton }
-            if s.expanded { Divider(); ActivityView(s: s) }
+            if s.expanded {
+                Divider()
+                ActivityView(s: s).frame(height: activityHeight)
+            }
         }
-        .frame(width: s.expanded ? s.detailSize.width : Self.width, height: s.expanded ? s.detailSize.height : nil)
-        .fixedSize()
+        .frame(width: Self.width)
+        .fixedSize(horizontal: false, vertical: true)
         .background {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .fill(reduceTransparency ? Color(nsColor: .windowBackgroundColor)
@@ -94,6 +83,27 @@ struct PanelView: View {
         .environment(\.locale, s.locale)
         .sensoryFeedback(.success, trigger: s.phase) { _, next in next == .ready }
         .onChange(of: s.phase) { hoveringCopy = false }
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            workflow
+            Button { s.expanded.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "list.bullet.rectangle")
+                    Text(s.expanded ? tr("收起详情", "Hide details") : tr("展开详情", "Show details"))
+                    Spacer()
+                    Image(systemName: s.expanded ? "chevron.up" : "chevron.down").font(.caption2)
+                }
+                .frame(minHeight: 22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).font(.callout).foregroundStyle(ink)
+            .accessibilityValue(s.expanded ? tr("已展开", "Expanded") : tr("已收起", "Collapsed"))
+            .accessibilityIdentifier("toggle-process")
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var header: some View {

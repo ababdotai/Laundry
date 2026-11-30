@@ -139,7 +139,8 @@ def main():
                 wait(lambda: abs(windows(app)[0][0] - compact[0]) >= 55)
                 compact = windows(app)[0]
                 probe("click", *probe("point", app, "toggle-process").split())
-                wait(lambda: windows(app)[0][2] > compact[2]+200)
+                expanded = wait(lambda: next((r for r in windows(app) if r[3] > compact[3]), None))
+                assert (expanded[0], expanded[2]) == (compact[0], compact[2]), (compact, expanded)
                 wait(lambda: visible("已汇总文件命中", "File findings combined"))
                 assert "additional.v2.MD" in probe("ax", app)
                 previous = subprocess.run(["defaults", "read", "local.laundry.mac", "language"],
