@@ -59,7 +59,7 @@ class Document:
                     raise Problem("单文件上限为 16 万个字符，请分段后检查。")
                 return index
             self.office = read_office(kind, data, add)
-            if not verifying and not any(slot.text.strip() for slot in self.slots):
+            if not verifying and not self.office.has_images and not any(slot.text.strip() for slot in self.slots):
                 raise Unsupported("Office 文件没有可读取的正文或单元格。图片文字请先做 OCR。")
         elif kind == "pdf":
             pages = json.loads(pdf_tool("verify" if verifying else "extract", data))
@@ -167,9 +167,9 @@ class Document:
                 yield i, left, right
             i += 1
 
-    def render(self, values):
+    def render(self, values, edits=None):
         if self.kind in OFFICE:
-            return self.office.render(values)
+            return self.office.render(values, edits)
         if self.kind == "pdf":
             return pdf_tool("render", json.dumps(values, ensure_ascii=False).encode())
         if self.kind == "csv":

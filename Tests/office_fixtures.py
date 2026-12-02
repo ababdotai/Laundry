@@ -3,10 +3,14 @@
 from io import BytesIO
 from zipfile import ZipFile
 
+from PIL import Image
 from docx import Document
 from docx.oxml import OxmlElement
 from openpyxl import Workbook
 from openpyxl.comments import Comment
+from openpyxl.drawing.image import Image as ExcelImage
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx import Presentation
 from pptx.util import Inches
 
@@ -27,7 +31,11 @@ def rewrite(data, member, update):
 
 
 def fixtures():
+    picture = BytesIO()
+    Image.new("RGB", (32, 16), "#236981").save(picture, "PNG")
+    png = picture.getvalue()
     word = Document()
+    word.add_picture(BytesIO(png))
     p = word.add_paragraph("Contact: ")
     p.add_run("casey@").bold = True
     p.add_run("example.test")
@@ -42,6 +50,10 @@ def fixtures():
 
     book = Workbook()
     sheet = book.active
+    sheet.add_image(ExcelImage(BytesIO(png)), "D8")
+    sheet.column_dimensions["D"].width = 30
+    sheet.merge_cells("F2:G2")
+    sheet["H3"] = "=1+2"
     sheet.title = "private-tab-token"
     sheet["A1"] = "casey@example.test"
     sheet["D4"] = "Budget approved."
@@ -62,6 +74,11 @@ def fixtures():
     p.add_run().text = "casey@"
     p.add_run().text = "example.test"
     slide.shapes.add_table(1, 1, 0, Inches(2), Inches(4), Inches(0.4)).table.cell(0, 0).text = "Keep the agenda."
+    slide.shapes.add_picture(BytesIO(png), Inches(5), Inches(1))
+    chart = CategoryChartData()
+    chart.categories = ["Q1", "Q2"]
+    chart.add_series("Revenue", (18, 24))
+    slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(.5), Inches(3), Inches(6), Inches(3), chart)
     slide.notes_slide.notes_text_frame.text = "private-notes-token"
     hidden = deck.slides.add_slide(deck.slide_layouts[1])
     hidden._element.set("show", "0")

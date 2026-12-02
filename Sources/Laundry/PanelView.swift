@@ -320,12 +320,7 @@ struct PanelView: View {
     }
 
     private var officeNote: some View {
-        let kinds = Set(s.inputNames.map { ($0 as NSString).pathExtension.lowercased() })
-        var notes = [String]()
-        if kinds.contains("docx") { notes.append(tr("Word 仅保留正文段落和表格，移除页眉页脚、图片与批注。", "Word keeps body paragraphs and tables. Headers, footers, images and comments are removed.")) }
-        if kinds.contains("xlsx") { notes.append(tr("Excel 保留可见单元格，公式转为已保存的值，工作表重新编号。", "Excel keeps visible cells, uses saved formula values and numbers the sheets.")) }
-        if kinds.contains("pptx") { notes.append(tr("幻灯片按可见页文字重排，移除图片、图表和备注。", "Slides are rebuilt from visible text. Images, charts and notes are removed.")) }
-        return Label(notes.joined(separator: "\n"), systemImage: "doc.text")
+        Label(tr("保留原排版和嵌入图片。图片中的文字未经脱敏。", "Original layout and embedded images are kept. Text inside images is not redacted."), systemImage: "photo.on.rectangle")
             .font(.caption).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
     }
 

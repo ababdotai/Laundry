@@ -60,10 +60,12 @@ Copies live in a private cache at `~/Library/Caches/Laundry/Washes/`. Laundry cl
 | TXT, Markdown | Keeps text and line breaks. Reads UTF-8 and UTF-16 with a byte-order mark. |
 | CSV | Inspects each cell and rebuilds the table, including quoted fields and embedded newlines. |
 | JSON | Checks keys, strings and numbers. Redacting a number turns that value into a string. |
-| Word (.docx) | Rebuilds body paragraphs and tables. Headers, footers, footnotes, comments, revision history, images and original formatting are omitted. |
-| Excel (.xlsx) | Keeps visible worksheets and cell positions. Sheets are numbered in the copy. Formulas become saved values. Recalculate and save in Excel if a formula has no cached result. |
-| PowerPoint (.pptx) | Rebuilds each visible slide from text boxes and table text. Layout, images, charts, notes and hidden slides are omitted. |
+| Word (.docx) | Edits text in place, including headers, footers and tables. Keeps styled runs, images, sections and page settings. |
+| Excel (.xlsx) | Keeps sheets, names, cell formatting, formulas, charts and images. Hidden cells, shared strings and chart caches are included in text review. |
+| PowerPoint (.pptx) | Edits existing text boxes and tables. Keeps layouts, masters, charts and images. Notes and hidden slides are included in text review. |
 | Text-based PDF | Builds a new PDF from extracted text. Layout, images, signatures, forms and annotations are discarded. Scanned-only pages and encrypted files are unsupported. |
+
+Embedded images are preserved as supplied. Their pixels and text are not scanned. Office copies omit document properties, stale previews and deleted Word revisions. Laundry explains when a formula, structural reference or unsupported embedded object prevents safe export.
 
 For older or macro-enabled Office files, save a standard, unencrypted DOCX, XLSX or PPTX first. Dropping an unsupported format shows the reason and rejects the entire batch.
 

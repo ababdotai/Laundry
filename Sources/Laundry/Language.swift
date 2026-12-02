@@ -61,6 +61,8 @@ extension Session {
         "Office 文件加密或解压后过大。请先解密或拆分文件。": "This Office file is encrypted or too large when expanded. Unlock or split it first.",
         "Office 文件已加密或使用旧版格式。请另存为未加密的 DOCX、XLSX 或 PPTX。": "The Office file is encrypted or uses an older format. Save an unencrypted DOCX, XLSX or PPTX copy.",
         "Office 内容与扩展名不符，或文件包含宏。请另存为标准 DOCX、XLSX 或 PPTX。": "The Office content doesn’t match the extension or uses macros. Save a standard DOCX, XLSX or PPTX copy.",
+        "文件含有暂时无法检查的嵌入对象、外部数据或签名。请在 Office 中移除该对象后再试。": "This file contains an unsupported embedded object, external data source or signature. Remove it in Office and try again.",
+        "要脱敏的内容参与公式、工作表名或内部引用。请先在 Office 中修改该值，以保留引用关系。": "The selected text is part of a formula, sheet name or internal reference. Edit it in Office to keep references valid.",
         "公式没有已保存的计算结果。请在 Excel 中重新计算并保存，或粘贴为值。": "A formula has no saved result. Recalculate and save in Excel or paste as values.",
         "Office 文件没有可读取的正文或单元格。图片文字请先做 OCR。": "This Office file has no readable text or cells. Run OCR on image-only content first.",
         "请选择小于 12 MiB 的普通文件。": "Choose a regular file of up to 12 MiB.",

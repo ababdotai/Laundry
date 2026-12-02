@@ -8,4 +8,4 @@
 
 精简发布版将本地 Python 运行时和依赖包放在可单独安装的 AI 组件中。组件内的 mlx-vlm 保留模型子模块，并调整顶层初始化以跳过未使用的音频、生成和服务器入口。其原有的许可证与包元数据保存在 Runtime 目录中。
 
-Office 副本由 python-docx、openpyxl 和 python-pptx 写出，lxml 用于读取文档 XML。构建包保留这些依赖及其运行依赖的许可证。
+Office 导出使用 lxml 定点修改原 OOXML 包；兼容性测试使用 python-docx、openpyxl 和 python-pptx 独立打开副本。构建包保留这些依赖及其运行依赖的许可证。

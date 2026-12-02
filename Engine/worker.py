@@ -46,7 +46,7 @@ class Review:
             if len(examples) < 3 and sample[:80] not in examples:
                 examples.append(sample[:80])
 
-    def transform(self, selected, method, tokens):
+    def transform(self, selected, method, tokens, edits=None):
         positions = collections.defaultdict(list)
         secrets = set()
         for i, a, b, k in self.hits:
@@ -68,7 +68,10 @@ class Review:
                 key = k, value
                 if key not in tokens:
                     tokens[key] = f"[{k.upper()}_{len(tokens)+1}]"
-                pieces.extend((slot.text[pos:a], "" if method == "remove" else tokens[key]))
+                replacement = "" if method == "remove" else tokens[key]
+                if edits is not None:
+                    edits[i].append((a, b, replacement))
+                pieces.extend((slot.text[pos:a], replacement))
                 pos = b
             values.append("".join(pieces) + slot.text[pos:])
         # Refuse ambiguous leftovers (e.g. another copy the model missed).
@@ -117,8 +120,11 @@ def publish(reviews, selected, method, root, verified=None, comparisons=None, *,
     try:
         for n, review in enumerate(reviews, 1):
             doc = review.doc
-            expected, secrets = review.transform(selected, method, tokens)
-            data = doc.render(expected)
+            edits = collections.defaultdict(list) if hasattr(doc, "office") else None
+            expected, secrets = review.transform(selected, method, tokens, edits)
+            if edits is not None:
+                doc.office.prepare_values(expected)
+            data = doc.render(expected, edits)
             source = Path(review.source_name)
             name = source.stem + suffix + source.suffix
             out = stage / name
@@ -146,8 +152,8 @@ def publish(reviews, selected, method, root, verified=None, comparisons=None, *,
                 same = actual == expected
             if doc.kind in {"xlsx", "pptx"}:
                 same = same and doc.office.comparison(expected) == checked.comparison_text
-            elif doc.kind == "docx":
-                same = same and doc.office.structure == checked.office.structure
+            if hasattr(doc, "office"):
+                checked.office.verify(secrets)
             if not same:
                 raise Problem("重读副本后文字不一致。没有交付任何文件。")
             surface = checked.surface
