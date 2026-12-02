@@ -23,10 +23,12 @@ struct PanelView: View {
         s.phase == .scanning && s.activity.last?.event.stage == "scanning"
     }
 
+    private var compactRefusal: Bool { s.phase == .idle && s.dropIssue?.isUnsupportedType == true }
+
     private var title: String {
         switch s.phase {
         case .idle:
-            if s.dropIssue != nil { return tr("无法接收文件", "Can’t accept this drop") }
+            if s.dropIssue != nil && !compactRefusal { return tr("无法接收文件", "Can’t accept this drop") }
             return s.isDropTarget
                 ? tr("松手，让 AI 查隐私", "Release to start the AI scan")
                 : tr("拖进文件，洗掉隐私", "Drop files to redact")
@@ -42,7 +44,7 @@ struct PanelView: View {
     private var caption: String {
         switch s.phase {
         case .idle:
-            if let issue = s.dropIssue { return issue.text(in: s) }
+            if let issue = s.dropIssue, !compactRefusal { return issue.text(in: s) }
             return tr("AI 根据上下文查找姓名、住址等信息，再生成脱敏副本。",
                       "AI looks for names and addresses in context. You get a redacted copy.")
         case .scanning: return s.activity.last?.presentation(in: s).title ?? tr("正在读取文件…", "Reading files…")
@@ -104,8 +106,31 @@ struct PanelView: View {
             .accessibilityValue(s.expanded ? tr("已展开", "Expanded") : tr("已收起", "Collapsed"))
             .accessibilityIdentifier("toggle-process")
         }
-        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Keep the drag destination under the pointer when the two-line hint appears.
+        .opacity(compactRefusal ? 0 : 1)
+        .allowsHitTesting(!compactRefusal)
+        .accessibilityHidden(compactRefusal)
+        .overlay(alignment: .leading) {
+            if compactRefusal {
+                typeRefusal
+                    .overlay(WindowDragArea(hint: nil).accessibilityHidden(true))
+            }
+        }
+        .padding(18)
+    }
+
+    private var typeRefusal: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(DropIssue.typeTitle(in: s))
+                .font(.system(size: 18, weight: .semibold))
+            Text(DropIssue.supportedLine(in: s))
+                .font(.system(size: 12))
+                .lineLimit(1).minimumScaleFactor(0.85)
+        }
+        .foregroundStyle(Color.red.mix(with: .primary, by: 0.22))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("unsupported-file-type")
     }
 
     private var header: some View {
@@ -136,7 +161,7 @@ struct PanelView: View {
             Spacer(minLength: 12)
         }
         .padding(.trailing, 8)
-        .overlay(WindowDragArea(hint: tr("拖动浮窗", "Drag to move the window")).accessibilityHidden(true))
+        .overlay(WindowDragArea(hint: s.dropIssue == nil ? tr("拖动浮窗", "Drag to move the window") : nil).accessibilityHidden(true))
     }
 
     private var workflow: some View {
@@ -145,7 +170,9 @@ struct PanelView: View {
                 Text(tr("支持 DOCX、XLSX、PPTX、TXT、MD、CSV、JSON 和文字版 PDF", "Supports DOCX, XLSX, PPTX, TXT, MD, CSV, JSON and text-based PDF"))
                     .font(.caption).foregroundStyle(ink)
             }
-            if s.phase != .idle, let issue = s.dropIssue { notice(issue.text(in: s)) }
+            if s.phase != .idle, let issue = s.dropIssue {
+                if issue.isUnsupportedType { typeRefusal } else { notice(issue.text(in: s)) }
+            }
             if s.phase == .review { review }
             if s.phase == .ready { ready }
             if s.phase == .failed {

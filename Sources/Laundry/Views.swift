@@ -4,24 +4,34 @@ import AppKit
 enum DropIssue: Equatable {
     case format(String), contents(String), folder, count
 
+    var isUnsupportedType: Bool {
+        switch self {
+        case .format, .folder: return true
+        case .contents, .count: return false
+        }
+    }
+
+    static func typeTitle(in s: Session) -> String {
+        s.tr("文件类型不支持～", "Unsupported file type")
+    }
+
+    static func supportedLine(in s: Session) -> String {
+        s.tr("当前支持：", "Supported: ") + Landing.displayExtensions.joined(separator: ", ")
+    }
+
     func text(in s: Session) -> String {
         switch self {
         case .contents(let reason): return s.errorText(reason)
-        case .folder: return s.tr("暂不支持文件夹，请拖入其中的文件。", "Folders aren’t supported. Drop the files inside instead.")
         case .count: return s.tr("每次可拖入 1–16 个文件。", "Drop between 1 and 16 files at once.")
-        case .format(let ext):
-            if let modern = ["doc": "DOCX", "docm": "DOCX", "xls": "XLSX", "xlsm": "XLSX", "xlsb": "XLSX", "ppt": "PPTX", "pptm": "PPTX"][ext] {
-                return s.tr("暂不支持 .\(ext)，请在 Office 中另存为 \(modern) 后再拖入。", ".\(ext) isn’t supported. Save it as \(modern) in Office and drop it again.")
-            }
-            return ext.isEmpty ? s.tr("不支持这种文件格式。", "This file format isn’t supported.")
-                               : s.tr("暂不支持 .\(ext) 文件。", ".\(ext) files aren’t supported.")
+        case .format, .folder: return Self.typeTitle(in: s) + "\n" + Self.supportedLine(in: s)
         }
     }
 }
 
 enum Landing {
     static let office: Set<String> = ["docx", "xlsx", "pptx"]
-    private static let supported = office.union(["txt", "md", "markdown", "csv", "json", "pdf"])
+    static let displayExtensions = ["docx", "xlsx", "pptx", "txt", "md", "csv", "json", "pdf"]
+    private static let supported = Set(displayExtensions).union(["markdown"])
 
     static func issue(for urls: [URL]) -> DropIssue? {
         if !(1...16).contains(urls.count) { return .count }
@@ -129,7 +139,7 @@ struct DragSurface: NSViewRepresentable {
 }
 
 struct WindowDragArea: NSViewRepresentable {
-    let hint: String
+    let hint: String?
 
     final class Handle: NSView {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

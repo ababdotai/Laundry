@@ -13,24 +13,32 @@ final class WashPanel: NSPanel {
             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         guard isVisible, shakeTimer == nil,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let visible = screen?.visibleFrame else { return }
-        let origin = frame.origin
-        var last = origin
-        let offsets: [CGFloat] = [5, -6, 4, -3, 1, 0]
-        var index = 0
-        let timer = Timer(timeInterval: 0.045, repeats: true) { [weak self] timer in
-            guard let self, self.isVisible, self.frame.origin == last else {
+        let anchorX = frame.minX
+        let maxX = visible.maxX - frame.width
+        let direction: CGFloat = maxX - anchorX >= anchorX - visible.minX ? 1 : -1
+        var lastX = anchorX
+        let started = ProcessInfo.processInfo.systemUptime
+        let duration = 0.56
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            guard let self, self.isVisible, abs(self.frame.minX - lastX) < 1 else {
                 timer.invalidate()
                 self?.shakeTimer = nil
                 return
             }
-            let x = max(visible.minX, min(origin.x + offsets[index], visible.maxX - self.frame.width))
-            self.setFrameOrigin(index == offsets.count - 1 ? origin : NSPoint(x: x, y: origin.y))
-            last = self.frame.origin
-            index += 1
-            if index == offsets.count { timer.invalidate(); self.shakeTimer = nil }
+            let t = min(1, (ProcessInfo.processInfo.systemUptime - started) / duration)
+            let offset = direction * 20 * (1 - t) * sin(t * 5 * .pi)
+            let x = t == 1 ? anchorX : min(max(anchorX + offset, visible.minX), maxX)
+            // A status change can resize the panel vertically during a drag.
+            self.setFrameOrigin(NSPoint(x: t == 1 ? anchorX : x.rounded(), y: self.frame.minY))
+            lastX = self.frame.minX
+            if t == 1 {
+                timer.invalidate()
+                self.shakeTimer = nil
+            }
         }
         shakeTimer = timer
         RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
     }
 
     var acceptsKeyboard = false
@@ -75,9 +83,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         state.languageChanged = { [weak self] in self?.updateLanguage() }
         NotificationCenter.default.addObserver(self, selector: #selector(systemLocaleChanged),
             name: NSLocale.currentLocaleDidChangeNotification, object: nil)
-        state.onReject = { [weak self] message in
-            DispatchQueue.main.async { self?.panel?.rejectDrop(message) }
-        }
+        state.onReject = { [weak self] message in self?.panel?.rejectDrop(message) }
         state.onDropHintEnded = { [weak self] in
             guard let self, !self.manual, !self.monitor.active, self.state.phase == .idle else { return }
             self.panel?.orderOut(nil)

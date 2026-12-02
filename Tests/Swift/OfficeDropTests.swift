@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 import XCTest
 @testable import Laundry
 
@@ -17,7 +17,9 @@ final class OfficeDropTests: XCTestCase {
         XCTAssertEqual(host.operation(for: board, sequence: 1), [])
         XCTAssertFalse(s.scan([word, image], shakeOnRejection: false))
         XCTAssertEqual(s.dropIssue, .format("png"))
-        XCTAssertTrue(s.dropIssue!.text(in: s).contains(".png"))
+        XCTAssertEqual(s.dropIssue!.text(in: s), s.tr(
+            "文件类型不支持～\n当前支持：docx, xlsx, pptx, txt, md, csv, json, pdf",
+            "Unsupported file type\nSupported: docx, xlsx, pptx, txt, md, csv, json, pdf"))
         XCTAssertEqual(shakes, 1)
         XCTAssertEqual(s.phase, .idle)
         XCTAssertTrue(s.inputNames.isEmpty)
@@ -53,7 +55,24 @@ final class OfficeDropTests: XCTestCase {
         }
     }
 
-    @MainActor func testWindowShakesAndReturnsToItsOriginalPosition() throws {
+    @MainActor func testUnsupportedPackagePreservesTheDropTargetSize() throws {
+        let package = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathComponent("Windows 11.pvm", isDirectory: true)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: package.deletingLastPathComponent()) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        XCTAssertTrue(board.writeObjects([package as NSURL]))
+        let session = Session()
+        let host = PanelHost(rootView: PanelView(s: session))
+        let size = host.fittingSize
+        XCTAssertEqual(host.operation(for: board, sequence: 42), [])
+        XCTAssertEqual(session.dropIssue?.isUnsupportedType, true)
+        XCTAssertEqual(session.phase, .idle)
+        XCTAssertEqual(host.fittingSize, size)
+    }
+
+    @MainActor func testWindowShakesInTrackingModeDuringResizeAndReturnsToItsOriginalX() throws {
         let screen = try XCTUnwrap(NSScreen.main)
         let window = WashPanel(contentRect: NSRect(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY,
                                                   width: 180, height: 80),
@@ -62,13 +81,26 @@ final class OfficeDropTests: XCTestCase {
         defer { window.orderOut(nil) }
         let start = window.frame.origin
         window.rejectDrop("Unsupported file")
-        var moved = false
-        let deadline = Date().addingTimeInterval(0.5)
-        while Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-            moved = moved || window.frame.origin != start
+        var offsets = [CGFloat]()
+        let began = Date()
+        var resized = false
+        while Date().timeIntervalSince(began) < 0.75 {
+            RunLoop.main.run(mode: .eventTracking, before: Date().addingTimeInterval(0.01))
+            offsets.append(window.frame.minX - start.x)
+            if !resized, Date().timeIntervalSince(began) >= 0.08 {
+                var next = window.frame
+                next.origin.y -= 12
+                next.size.height += 12
+                window.setFrame(next, display: true)
+                resized = true
+            }
         }
-        XCTAssertEqual(moved, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-        XCTAssertEqual(window.frame.origin, start)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertTrue(offsets.allSatisfy { $0 == 0 })
+        } else {
+            XCTAssertGreaterThanOrEqual(offsets.max() ?? 0, 10)
+            XCTAssertLessThanOrEqual(offsets.min() ?? 0, -10)
+        }
+        XCTAssertEqual(window.frame.origin, NSPoint(x: start.x, y: start.y - 12))
     }
 }
