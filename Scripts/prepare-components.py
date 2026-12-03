@@ -21,6 +21,19 @@ annotated-doc hf-xet sentencepiece truststore""".split()
 PART_SIZE = 128 * 1024 * 1024
 
 
+def copy_wheels(wheels, target):
+    site = Path(sysconfig.get_path('purelib')).resolve()
+    for wheel in wheels:
+        dist = importlib.metadata.distribution(wheel)
+        for entry in csv.reader(dist.read_text('RECORD').splitlines()):
+            file = (site/entry[0]).resolve()
+            if not file.is_relative_to(site) or not file.is_file() or file.suffix == '.pyc':
+                continue
+            dest = target/file.relative_to(site)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(file, dest)
+
+
 def stage_runtime(runtime):
     base = Path(sys.base_prefix)
     std = Path('lib/python3.13')
@@ -30,17 +43,8 @@ def stage_runtime(runtime):
         'site-packages', '__pycache__', '*.pyc', 'test', 'tests', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip'))
     for file in [*base.glob('lib/libpython*.dylib'), *base.glob('LICENSE*')]:
         shutil.copy2(file, runtime/file.relative_to(base))
-    site = Path(sysconfig.get_path('purelib')).resolve()
     target = runtime/std/'site-packages'
-    for wheel in WHEELS:
-        dist = importlib.metadata.distribution(wheel)
-        for entry in csv.reader(dist.read_text('RECORD').splitlines()):
-            file = (site/entry[0]).resolve()
-            if not file.is_relative_to(site) or not file.is_file() or file.suffix == '.pyc':
-                continue
-            dest = target/file.relative_to(site)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(file, dest)
+    copy_wheels(WHEELS, target)
     # Upstream's top-level initializer eagerly imports its audio, generation and server
     # front ends. Decider imports the Qwen model submodules directly.
     (target/'mlx_vlm/__init__.py').write_text(
@@ -95,4 +99,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == '--office-libraries':
+        # These readers/writers ship with the app so existing offline AI installations work.
+        copy_wheels(('python-docx', 'python-pptx', 'openpyxl', 'et-xmlfile', 'xlsxwriter', 'lxml'), Path(sys.argv[2]))
+    else:
+        main()

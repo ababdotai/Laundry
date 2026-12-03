@@ -26,6 +26,7 @@ struct PanelView: View {
     private var title: String {
         switch s.phase {
         case .idle:
+            if s.dropIssue != nil { return tr("无法接收文件", "Can’t accept this drop") }
             return s.isDropTarget
                 ? tr("松手，让 AI 查隐私", "Release to start the AI scan")
                 : tr("拖进文件，洗掉隐私", "Drop files to redact")
@@ -41,6 +42,7 @@ struct PanelView: View {
     private var caption: String {
         switch s.phase {
         case .idle:
+            if let issue = s.dropIssue { return issue.text(in: s) }
             return tr("AI 根据上下文查找姓名、住址等信息，再生成脱敏副本。",
                       "AI looks for names and addresses in context. You get a redacted copy.")
         case .scanning: return s.activity.last?.presentation(in: s).title ?? tr("正在读取文件…", "Reading files…")
@@ -140,9 +142,10 @@ struct PanelView: View {
     private var workflow: some View {
         VStack(alignment: .leading, spacing: 12) {
             if s.phase == .idle {
-                Text(tr("支持 TXT、MD、CSV、JSON、文字版 PDF", "Supports TXT, MD, CSV, JSON and text-based PDF"))
+                Text(tr("支持 DOCX、XLSX、PPTX、TXT、MD、CSV、JSON 和文字版 PDF", "Supports DOCX, XLSX, PPTX, TXT, MD, CSV, JSON and text-based PDF"))
                     .font(.caption).foregroundStyle(ink)
             }
+            if s.phase != .idle, let issue = s.dropIssue { notice(issue.text(in: s)) }
             if s.phase == .review { review }
             if s.phase == .ready { ready }
             if s.phase == .failed {
@@ -234,6 +237,7 @@ struct PanelView: View {
             }
         }
         if s.isPDF { pdfNote }
+        if s.hasOffice { officeNote }
         VStack(spacing: 9) {
             if !s.selected.isEmpty {
                 Toggle(tr("下次自动清洗所选类别", "Auto-redact these categories next time"), isOn: $s.remember)
@@ -255,6 +259,7 @@ struct PanelView: View {
     @ViewBuilder private var ready: some View {
         if !s.uncertain.isEmpty || s.selected.count < s.counts.count { notice(tr("副本含未处理或待复核的内容。", "The copies contain items left unchanged or requiring review.")) }
         if s.isPDF { pdfNote }
+        if s.hasOffice { officeNote }
         if let first = s.files.first {
             HStack(spacing: 10) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: first.path))
@@ -285,6 +290,16 @@ struct PanelView: View {
                 }
             }.buttonStyle(.plain).foregroundStyle(ink).font(.callout)
         }
+    }
+
+    private var officeNote: some View {
+        let kinds = Set(s.inputNames.map { ($0 as NSString).pathExtension.lowercased() })
+        var notes = [String]()
+        if kinds.contains("docx") { notes.append(tr("Word 仅保留正文段落和表格，移除页眉页脚、图片与批注。", "Word keeps body paragraphs and tables. Headers, footers, images and comments are removed.")) }
+        if kinds.contains("xlsx") { notes.append(tr("Excel 保留可见单元格，公式转为已保存的值，工作表重新编号。", "Excel keeps visible cells, uses saved formula values and numbers the sheets.")) }
+        if kinds.contains("pptx") { notes.append(tr("幻灯片按可见页文字重排，移除图片、图表和备注。", "Slides are rebuilt from visible text. Images, charts and notes are removed.")) }
+        return Label(notes.joined(separator: "\n"), systemImage: "doc.text")
+            .font(.caption).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
     }
 
     private var pdfNote: some View {

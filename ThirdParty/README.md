@@ -7,3 +7,5 @@
 实际使用的模型是 Perplexity Decider **Flash** v1.3，基座为 Qwen3.5-4B，提交为 `d06fb3f2d97e0a52325a0d463c450cf0338f44fe`。构建脚本校验原始文件，转换为 MLX affine 4-bit，保留 Locate adapter 和 span head。随模型附带其 LICENSE 和 NOTICE。[官方权重与许可](https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.3/tree/d06fb3f2d97e0a52325a0d463c450cf0338f44fe)
 
 精简发布版将本地 Python 运行时和依赖包放在可单独安装的 AI 组件中。组件内的 mlx-vlm 保留模型子模块，并调整顶层初始化以跳过未使用的音频、生成和服务器入口。其原有的许可证与包元数据保存在 Runtime 目录中。
+
+Office 副本由 python-docx、openpyxl 和 python-pptx 写出，lxml 用于读取文档 XML。构建包保留这些依赖及其运行依赖的许可证。

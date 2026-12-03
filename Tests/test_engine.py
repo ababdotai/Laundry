@@ -120,7 +120,7 @@ class EngineTests(unittest.TestCase):
     def test_invalid_texts_and_limits(self):
         for raw in (b"\x00binary", b"\xff", b"x"*160001):
             with self.assertRaises(Problem): self.wash(raw)
-        wrong = self.root / "hello.docx"
+        wrong = self.root / "hello.exe"
         wrong.write_bytes(b"x")
         with self.assertRaises(Problem): read_snapshot(wrong)
         link = self.root / "symlink.txt"

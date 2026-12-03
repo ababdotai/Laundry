@@ -12,11 +12,16 @@ from pathlib import Path
 
 MAX_BYTES = 12 * 1024 * 1024
 MAX_CHARS = 160_000
-EXTENSIONS = {"txt", "md", "markdown", "csv", "json", "pdf"}
+OFFICE = {"docx", "xlsx", "pptx"}
+EXTENSIONS = {"txt", "md", "markdown", "csv", "json", "pdf"} | OFFICE
 
 
 class Problem(ValueError):
     """A message safe to display to the person using the app."""
+
+
+class Unsupported(Problem):
+    """The supplied file cannot be washed in its current format."""
 
 
 def pdf_tool(operation, data):
@@ -26,7 +31,8 @@ def pdf_tool(operation, data):
     except (OSError, subprocess.TimeoutExpired, KeyError) as exc:
         raise Problem("PDF 处理器无法完成本次操作。") from exc
     if process.returncode:
-        raise Problem(process.stderr.decode("utf-8", "replace")[:250] or "PDF 无法读取。")
+        message = process.stderr.decode("utf-8", "replace")[:250] or "PDF 无法读取。"
+        raise (Unsupported if operation == "extract" else Problem)(message)
     return process.stdout
 
 
@@ -44,7 +50,18 @@ class Document:
         self.length = 0
         self.layout = []
         self.encoding = "utf-8"
-        if kind == "pdf":
+        if kind in OFFICE:
+            from office import read_office
+            def add(text, separator="\n"):
+                index = self.slot(text)
+                self.literal(separator)
+                if not verifying and self.length > MAX_CHARS:
+                    raise Problem("单文件上限为 16 万个字符，请分段后检查。")
+                return index
+            self.office = read_office(kind, data, add)
+            if not verifying and not any(slot.text.strip() for slot in self.slots):
+                raise Unsupported("Office 文件没有可读取的正文或单元格。图片文字请先做 OCR。")
+        elif kind == "pdf":
             pages = json.loads(pdf_tool("verify" if verifying else "extract", data))
             for page in pages:
                 self.slot(page)
@@ -59,7 +76,7 @@ class Document:
             except UnicodeError as exc:
                 raise Problem("文本编码无法读取。请先另存为 UTF-8 或带 BOM 的 UTF-16。") from exc
             if re.search(r"[\x00-\x08\x0b\x0e-\x1f]", text):
-                raise Problem("文件包含二进制控制字符，无法作为文本检查。")
+                raise Unsupported("文件包含二进制控制字符，无法作为文本检查。")
             if len(text) > MAX_CHARS and not verifying:
                 raise Problem("单文件上限为 16 万个字符，请分段后检查。")
             if kind == "json":
@@ -71,7 +88,12 @@ class Document:
         self.surface = "".join(self.parts)
         if len(self.surface) > MAX_CHARS and not verifying:
             raise Problem("单文件上限为 16 万个字符，请分段后检查。")
-        self.comparison_text = "\n\n".join(pages) if kind == "pdf" else text
+        if kind in {"xlsx", "pptx"}:
+            self.comparison_text = self.office.comparison([s.text for s in self.slots])
+        elif kind == "docx":
+            self.comparison_text = self.surface
+        else:
+            self.comparison_text = "\n\n".join(pages) if kind == "pdf" else text
         self.ends = [s.start + len(s.text) for s in self.slots]
 
     def literal(self, text):
@@ -146,6 +168,8 @@ class Document:
             i += 1
 
     def render(self, values):
+        if self.kind in OFFICE:
+            return self.office.render(values)
         if self.kind == "pdf":
             return pdf_tool("render", json.dumps(values, ensure_ascii=False).encode())
         if self.kind == "csv":
@@ -169,7 +193,7 @@ class Document:
 def read_snapshot(path):
     kind = path.suffix[1:].lower()
     if kind not in EXTENSIONS:
-        raise Problem("支持 TXT、Markdown、CSV、JSON 和文字版 PDF。")
+        raise Unsupported("不支持这种文件格式。请选择 DOCX、XLSX、PPTX、TXT、Markdown、CSV、JSON 或文字版 PDF。")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as stream:

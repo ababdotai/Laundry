@@ -10,7 +10,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-from documents import Document, Problem, read_snapshot
+from documents import Document, Problem, Unsupported, read_snapshot
 from detect import FIELDS, Flash, rules
 
 ROOT = Path(__file__).resolve().parent
@@ -144,6 +144,10 @@ def publish(reviews, selected, method, root, verified=None, comparisons=None, *,
                 same = normalized("".join(expected)) == normalized("".join(actual))
             else:
                 same = actual == expected
+            if doc.kind in {"xlsx", "pptx"}:
+                same = same and doc.office.comparison(expected) == checked.comparison_text
+            elif doc.kind == "docx":
+                same = same and doc.office.structure == checked.office.structure
             if not same:
                 raise Problem("重读副本后文字不一致。没有交付任何文件。")
             surface = checked.surface
@@ -226,7 +230,7 @@ if __name__ == "__main__":
     except BrokenPipeError:
         pass
     except Problem as error:
-        emit("error", message=str(error))
+        emit("error", message=str(error), unsupported=isinstance(error, Unsupported))
         sys.exit(1)
     except Exception as error:
         # Diagnostic type only. Parser and tokenizer exceptions can include private text.

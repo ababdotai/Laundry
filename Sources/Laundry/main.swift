@@ -6,6 +6,33 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--pdf" {
 }
 
 final class WashPanel: NSPanel {
+    private var shakeTimer: Timer?
+
+    func rejectDrop(_ message: String) {
+        NSAccessibility.post(element: self, notification: .announcementRequested,
+            userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        guard isVisible, shakeTimer == nil,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let visible = screen?.visibleFrame else { return }
+        let origin = frame.origin
+        var last = origin
+        let offsets: [CGFloat] = [5, -6, 4, -3, 1, 0]
+        var index = 0
+        let timer = Timer(timeInterval: 0.045, repeats: true) { [weak self] timer in
+            guard let self, self.isVisible, self.frame.origin == last else {
+                timer.invalidate()
+                self?.shakeTimer = nil
+                return
+            }
+            let x = max(visible.minX, min(origin.x + offsets[index], visible.maxX - self.frame.width))
+            self.setFrameOrigin(index == offsets.count - 1 ? origin : NSPoint(x: x, y: origin.y))
+            last = self.frame.origin
+            index += 1
+            if index == offsets.count { timer.invalidate(); self.shakeTimer = nil }
+        }
+        shakeTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     var acceptsKeyboard = false
     var onCancel: (() -> Void)?
     override var canBecomeKey: Bool { acceptsKeyboard }
@@ -48,6 +75,13 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         state.languageChanged = { [weak self] in self?.updateLanguage() }
         NotificationCenter.default.addObserver(self, selector: #selector(systemLocaleChanged),
             name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        state.onReject = { [weak self] message in
+            DispatchQueue.main.async { self?.panel?.rejectDrop(message) }
+        }
+        state.onDropHintEnded = { [weak self] in
+            guard let self, !self.manual, !self.monitor.active, self.state.phase == .idle else { return }
+            self.panel?.orderOut(nil)
+        }
         state.showPanel = { [weak self] in self?.show(nearPointer: false) }
         state.showAISetup = { [weak self] in self?.showSettings() }
         state.openComparison = { [weak self] in self?.showComparison() }
@@ -66,7 +100,8 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
             guard let self else { return }
             self.hoverSince = nil
             self.awaySince = nil
-            if self.state.phase == .idle && !self.manual { self.panel?.orderOut(nil) }
+            self.state.endDropHover()
+            if self.state.phase == .idle && !self.manual && self.state.dropIssue == nil { self.panel?.orderOut(nil) }
         }
         monitor.start()
         EngineJob.prune()
@@ -146,7 +181,7 @@ final class LaundryApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         } else {
             hoverSince = nil
             if awaySince == nil { awaySince = now }
-            if now - (awaySince ?? now) >= 0.32 { panel?.orderOut(nil) }
+            if now - (awaySince ?? now) >= 0.32 && state.dropIssue == nil { panel?.orderOut(nil) }
         }
     }
 

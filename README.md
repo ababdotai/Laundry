@@ -60,7 +60,12 @@ Copies live in a private cache at `~/Library/Caches/Laundry/Washes/`. Laundry cl
 | TXT, Markdown | Keeps text and line breaks. Reads UTF-8 and UTF-16 with a byte-order mark. |
 | CSV | Inspects each cell and rebuilds the table, including quoted fields and embedded newlines. |
 | JSON | Checks keys, strings and numbers. Redacting a number turns that value into a string. |
+| Word (.docx) | Rebuilds body paragraphs and tables. Headers, footers, footnotes, comments, revision history, images and original formatting are omitted. |
+| Excel (.xlsx) | Keeps visible worksheets and cell positions. Sheets are numbered in the copy. Formulas become saved values. Recalculate and save in Excel if a formula has no cached result. |
+| PowerPoint (.pptx) | Rebuilds each visible slide from text boxes and table text. Layout, images, charts, notes and hidden slides are omitted. |
 | Text-based PDF | Builds a new PDF from extracted text. Layout, images, signatures, forms and annotations are discarded. Scanned-only pages and encrypted files are unsupported. |
+
+For older or macro-enabled Office files, save a standard, unencrypted DOCX, XLSX or PPTX first. Dropping an unsupported format shows the reason and rejects the entire batch.
 
 Drop up to **16 files** at once. Each may contain up to **12 MiB** and **160,000 characters**, with **250,000 characters per batch** and **200 pages per PDF**. You can change the target apps in settings. A target applies to the whole app, including ordinary Chrome tabs.
 
@@ -89,7 +94,7 @@ swift test
 .venv/bin/python Tests/check_privacy_cases.py
 ```
 
-The offline acceptance test exercises the packaged model on eight synthetic files across all five formats. It checks that expected private values disappear, designated text survives and original file hashes stay the same. The separate 30-case bilingual regression set was used during development.
+The offline acceptance test exercises the packaged model on eleven synthetic files across all eight formats. It checks that expected private values disappear, designated text survives and original file hashes stay the same. The separate 30-case bilingual regression set was used during development.
 
 The optional desktop test uses a separate Chrome profile and moves the pointer. It requires an unlocked Mac, idle pointer, default manual review settings, and accessibility/input permissions for the test process. See [the desktop test](Tests/native_smoke.py).
 

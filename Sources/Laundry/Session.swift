@@ -8,6 +8,7 @@ let defaultTargets = ["com.google.Chrome", "com.openai.codex"]
 
 struct EngineEvent: Decodable {
     var type: String
+    var unsupported: Bool?
     var message: String?
     var stage: String?
     var index: Int?
@@ -95,6 +96,39 @@ enum Phase { case idle, scanning, review, washing, ready, failed }
 
 final class Session: ObservableObject {
     @Published var isDropTarget = false
+    @Published private(set) var dropIssue: DropIssue?
+    var onReject: ((String) -> Void)?
+    var onDropHintEnded: (() -> Void)?
+    private var dropExpiry: DispatchWorkItem?
+    var hasOffice: Bool { inputNames.contains { Landing.office.contains(($0 as NSString).pathExtension.lowercased()) } }
+
+    func rejectDrop(_ issue: DropIssue, shake: Bool) {
+        dropExpiry?.cancel()
+        dropExpiry = nil
+        if isDropTarget { isDropTarget = false }
+        if dropIssue != issue {
+            dropIssue = issue
+            onResize?()
+        }
+        if shake { onReject?(issue.text(in: self)) }
+    }
+
+    func endDropHover() {
+        if isDropTarget { isDropTarget = false }
+        guard dropIssue != nil, dropExpiry == nil else { return }
+        let expiry = DispatchWorkItem { [weak self] in
+            self?.clearDropIssue()
+            self?.onDropHintEnded?()
+        }
+        dropExpiry = expiry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: expiry)
+    }
+
+    func clearDropIssue() {
+        dropExpiry?.cancel()
+        dropExpiry = nil
+        if dropIssue != nil { dropIssue = nil; onResize?() }
+    }
     private(set) var drumCycle = DrumCycle()
     @Published var phase = Phase.idle {
         didSet { drumCycle.transition(to: phase, at: Date()) }
@@ -158,6 +192,7 @@ final class Session: ObservableObject {
     var isPDF: Bool { inputNames.contains { $0.lowercased().hasSuffix(".pdf") } }
 
     func reset() {
+        clearDropIssue()
         generation = UUID()
         deadline?.invalidate()
         job?.stop()
@@ -178,7 +213,11 @@ final class Session: ObservableObject {
         message = ""
     }
 
-    func scan(_ urls: [URL]) {
+    @discardableResult func scan(_ urls: [URL], shakeOnRejection: Bool = true) -> Bool {
+        if let issue = Landing.issue(for: urls) {
+            rejectDrop(issue, shake: shakeOnRejection)
+            return false
+        }
         reset()
         phase = .scanning
         inputNames = urls.map(\.lastPathComponent)
@@ -190,7 +229,7 @@ final class Session: ObservableObject {
                 fail("请先在设置中启用本机 AI，再重新拖入文件。")
                 showAISetup?()
             } else { fail("应用内的模型文件不完整，请重新安装完整的应用。") }
-            return
+            return true
         }
         let current = generation
         let worker = EngineJob()
@@ -209,6 +248,7 @@ final class Session: ObservableObject {
             })
             scheduleDeadline()
         } catch { fail("本地引擎无法启动，请重新打开完整的应用。") }
+        return true
     }
 
     private func scheduleDeadline() {
@@ -244,7 +284,13 @@ final class Session: ObservableObject {
             record(EngineEvent(type: "ready"))
             phase = .ready
             onResize?()
-        case "error": fail(update.message ?? "检查未完成。")
+        case "error":
+            let reason = update.message ?? "检查未完成。"
+            if update.unsupported == true && phase == .scanning {
+                reset()
+                rejectDrop(.contents(reason), shake: true)
+                endDropHover()
+            } else { fail(reason) }
         default: fail("引擎返回未知状态。")
         }
     }

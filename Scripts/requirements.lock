@@ -8,6 +8,7 @@ click==8.5.1
 cryptography==50.0.2
 datasets==5.2.0
 dill==0.4.1
+et-xmlfile==2.0.0
 fastapi==0.165.0
 filelock==4.3.1
 flatbuffers==25.12.19
@@ -22,6 +23,7 @@ huggingface-hub==2.4.0
 idna==3.20
 jinja2==3.1.6
 llguidance==1.9.1
+lxml==6.2.1
 markdown-it-py==4.3.0
 markupsafe==3.0.4
 mdurl==0.1.2
@@ -35,6 +37,7 @@ networkx==3.7
 numpy==2.5.5
 onnxruntime==1.32.0
 opencv-python==5.1.0.95
+openpyxl==3.1.5
 opentelemetry-api==1.45.2
 packaging==26.4
 pandas==3.1.1
@@ -49,7 +52,9 @@ pygments==2.21.0
 pymupdf-layout==2.1
 pymupdf4llm==2.1
 python-dateutil==4.0.0
+python-docx==1.2.0
 python-multipart==0.0.34
+python-pptx==1.0.2
 pyyaml==6.0.4
 regex==2026.11.23
 requests==2.34.2
@@ -72,4 +77,5 @@ tzdata==2026.6
 urllib3==2.8.0
 uvicorn==0.54.0
 websockets==17.4
+xlsxwriter==3.3.5
 xxhash==4.1.0

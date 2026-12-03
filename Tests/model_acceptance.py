@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -28,6 +29,10 @@ def comparison_text(file):
     if file.suffix == ".pdf":
         pages = subprocess.check_output([str(APP/"MacOS/Laundry"), "--pdf", "verify"], input=file.read_bytes())
         return "\n\n".join(json.loads(pages))
+    if file.suffix in (".docx", ".xlsx", ".pptx"):
+        sys.path.insert(0, str(RES/"Engine"))
+        from documents import Document
+        return Document(file.suffix[1:], file.read_bytes(), verifying=True).comparison_text
     return file.read_bytes().decode("utf-8")
 
 
@@ -35,11 +40,17 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         d = Path(folder)
         paths = []
-        for filename, text, _, _ in CASES:
+        from office_fixtures import fixtures
+        office = fixtures()
+        cases = CASES + [("brief."+ext, data, ["casey@example.test"], [keep])
+                         for (ext, data), keep in zip(office.items(), ["Keep the blue cover.", "Budget approved.", "Keep the agenda."], strict=True)]
+        for filename, text, _, _ in cases:
             path = d / filename
             if path.suffix == ".pdf":
                 path.write_bytes(subprocess.check_output([str(APP/"MacOS/Laundry"), "--pdf", "render"],
                                  input=json.dumps([text]).encode()))
+            elif isinstance(text, bytes):
+                path.write_bytes(text)
             else:
                 path.write_text(text)
             paths.append(path)
@@ -57,10 +68,10 @@ def main():
         if not events or events[-1]["type"] != "ready":
             raise AssertionError((events[-1:] or run.stderr[-500:]))
         for stage in ("reading", "parsed", "scanning", "detected", "matched", "verified"):
-            assert [e["index"] for e in events if e.get("stage") == stage] == list(range(1, len(CASES)+1))
+            assert [e["index"] for e in events if e.get("stage") == stage] == list(range(1, len(cases)+1))
         leaks, lost = [], []
         for output, comparison, (name, _, secrets, keep) in zip(
-                events[-1]["files"], events[-1]["comparisons"], CASES, strict=True):
+                events[-1]["files"], events[-1]["comparisons"], cases, strict=True):
             path = Path(output)
             assert path.name == Path(name).stem + "(Sanitized)" + Path(name).suffix
             content = comparison_text(path)
